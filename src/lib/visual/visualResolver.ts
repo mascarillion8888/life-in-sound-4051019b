@@ -28,8 +28,10 @@ import type {
 } from "@/types/visualSpec";
 import { normalizeGenre } from "./assetRegistry";
 import {
+  BACKDROP_REGISTRY,
   resolveBackdrop,
   backdropUrlByRef,
+  type BackdropEntry,
   type BackdropStrategy,
   type Decade,
 } from "./backdropRegistry";
@@ -73,13 +75,27 @@ export function resolveBackdropAsset(
   genre: string | null | undefined,
   decade: string | null | undefined,
   releaseYear?: number | null,
+  registry: readonly BackdropEntry[] = BACKDROP_REGISTRY,
 ) {
-  return resolveBackdrop({
-    mood: mood ?? null,
-    genre: normalizeGenre(genre),
-    decade: decade ?? null,
-    releaseYear: releaseYear ?? null,
-  });
+  return resolveBackdrop(
+    {
+      mood: mood ?? null,
+      genre: normalizeGenre(genre),
+      decade: decade ?? null,
+      releaseYear: releaseYear ?? null,
+    },
+    registry,
+  );
+}
+
+/**
+ * Test seam (no production caller passes it). Lets resolution tests run against
+ * a fixture registry + fixture URL map instead of `src/assets`, so adding real
+ * asset files cannot silently change an expected result.
+ */
+export interface SceneVisualDeps {
+  registry?: readonly BackdropEntry[];
+  urlFor?: (assetRef: string | null | undefined) => string | undefined;
 }
 
 /**
@@ -90,13 +106,18 @@ export function resolveBackdropAsset(
  * per-song kullanımda `eraStyleFor` için cardIndex=0 varsayılır. Card-kontekstli çağrı
  * (EraCardReveal) gerektiğinde cardIndex parametresi ayrıca eklenmeli; bu FAZ 4.
  */
-export function resolveSceneVisualSpec(input: SceneVisualSpecInput): SceneVisualResolution {
+export function resolveSceneVisualSpec(
+  input: SceneVisualSpecInput,
+  deps: SceneVisualDeps = {},
+): SceneVisualResolution {
+  const registry = deps.registry ?? BACKDROP_REGISTRY;
+  const urlFor = deps.urlFor ?? backdropUrlByRef;
   const trace: string[] = [];
   const sources = input.sources ?? {};
 
   /* --- 0. Dönem-farkında backdrop kaydı (dosyadan türetilir) — FAZ 3.2 --- */
   const backdropMatch = input.mood?.trim()
-    ? resolveBackdropAsset(input.mood, input.genre, input.decade, input.releaseYear)
+    ? resolveBackdropAsset(input.mood, input.genre, input.decade, input.releaseYear, registry)
     : null;
   if (backdropMatch?.assetRef) {
     trace.push(
@@ -110,7 +131,7 @@ export function resolveSceneVisualSpec(input: SceneVisualSpecInput): SceneVisual
   /* --- 1. Backdrop URL: dosyadan gelen çözüm → nötr mood-only yedek --- */
   let backdropUrl: string | undefined;
   if (input.mood?.trim()) {
-    const matchedUrl = backdropUrlByRef(backdropMatch?.assetRef);
+    const matchedUrl = urlFor(backdropMatch?.assetRef);
     if (matchedUrl) {
       backdropUrl = matchedUrl;
       trace.push(`backdrop:matched=${backdropMatch?.assetRef}`);
