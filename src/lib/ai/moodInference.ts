@@ -36,6 +36,32 @@ export const MOOD_SET = [
 export type Mood = (typeof MOOD_SET)[number];
 
 /**
+ * Upper bound on concurrent mood inferences. The results page asks for ~8
+ * moods at once; capping at 3 keeps the provider burst small (fewer 429s and
+ * timeouts) while still finishing the batch quickly.
+ */
+export const MAX_CONCURRENT_MOOD_INFERENCES = 3;
+
+let activeInferences = 0;
+const inferenceWaiters: Array<() => void> = [];
+
+async function acquireInferenceSlot(): Promise<void> {
+  if (activeInferences < MAX_CONCURRENT_MOOD_INFERENCES) {
+    activeInferences += 1;
+    return;
+  }
+  // The releasing call hands its slot straight to this waiter (it does not
+  // decrement), so the cap can never be exceeded between release and resume.
+  await new Promise<void>((resolve) => inferenceWaiters.push(resolve));
+}
+
+function releaseInferenceSlot(): void {
+  const next = inferenceWaiters.shift();
+  if (next) next();
+  else activeInferences -= 1;
+}
+
+/**
  * Bir şarkının mood'unu çıkarır.
  *
  * @param song - Şarkının gerçek kimliği (title + artist + genre).
@@ -46,6 +72,11 @@ export type Mood = (typeof MOOD_SET)[number];
 export async function inferMood(
   song: Pick<Song, "title" | "artist" | "genre">,
 ): Promise<string | null> {
-  const result = await inferMoodServer({ data: song });
-  return result?.mood ?? null;
+  await acquireInferenceSlot();
+  try {
+    const result = await inferMoodServer({ data: song });
+    return result?.mood ?? null;
+  } finally {
+    releaseInferenceSlot();
+  }
 }

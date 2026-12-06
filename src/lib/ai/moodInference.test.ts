@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MOOD_SET } from "./moodInference";
 import {
   buildMoodPrompt,
@@ -114,5 +114,65 @@ describe("inferMood kontratı", () => {
       "Dark",
       "World",
     ]);
+  });
+});
+
+describe("callGeminiMoodInference — failure categories (no bodies logged)", () => {
+  beforeEach(() => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+  });
+
+  const prompt = () =>
+    buildMoodPrompt({ title: "Master of Puppets", artist: "Metallica", genre: "Metal" });
+
+  it("classifies a missing key as 'missing-key'", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const onFailure = vi.fn();
+    const raw = await callGeminiMoodInference(prompt(), { onFailure });
+    expect(raw).toBeNull();
+    expect(onFailure).toHaveBeenCalledWith("missing-key");
+  });
+
+  it("classifies an unparseable 2xx body as 'parse'", async () => {
+    const onFailure = vi.fn();
+    const fetchImpl = vi.fn(
+      async () => new Response("not json", { status: 200 }),
+    ) as unknown as typeof fetch;
+    const raw = await callGeminiMoodInference(prompt(), { fetchImpl, onFailure });
+    expect(raw).toBeNull();
+    expect(onFailure).toHaveBeenCalledWith("parse");
+  });
+
+  it("classifies a provider error as 'http-<status>'", async () => {
+    const onFailure = vi.fn();
+    const fetchImpl = vi.fn(
+      async () => new Response("{}", { status: 500 }),
+    ) as unknown as typeof fetch;
+    const raw = await callGeminiMoodInference(prompt(), { fetchImpl, onFailure });
+    expect(raw).toBeNull();
+    expect(onFailure).toHaveBeenCalledWith("http-500");
+  });
+
+  it("classifies an aborted request as 'timeout'", async () => {
+    const onFailure = vi.fn();
+    const controller = new AbortController();
+    controller.abort();
+    const fetchImpl = vi.fn(async () => {
+      throw new DOMException("aborted", "AbortError");
+    }) as unknown as typeof fetch;
+    const raw = await callGeminiMoodInference(prompt(), {
+      fetchImpl,
+      signal: controller.signal,
+      onFailure,
+    });
+    expect(raw).toBeNull();
+    expect(onFailure).toHaveBeenCalledWith("timeout");
   });
 });

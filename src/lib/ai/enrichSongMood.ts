@@ -1,5 +1,5 @@
 /**
- * Song mood enrichment — client-safe, per-session deduped.
+ * Song mood enrichment — client-safe, per-session cached with bounded retries.
  *
  * Anal_mimari §2.2: mood is a DERIVED field (AI-inferred), not provider-sourced
  * and never typed in from the UI. It is computed by `inferMood` (the sanctioned
@@ -7,10 +7,14 @@
  * the matching mood wallpaper during the journey. Unknown/unrecoverable mood
  * stays null — never guessed (ANA_YASA §0).
  *
- * Per-session dedupe: each distinct song is inferred at most once per page
- * lifetime, so a re-render enrichment effect can never trigger a duplicate
- * OpenRouter call (mitigates the historic multi-call storm in the same spirit
- * as the results-page content-keyed memo).
+ * Failure handling (recoverable, but bounded):
+ *   - A null/throwing inference is retried up to `RETRY_DELAYS_MS.length` times
+ *     (default 2 retries: 1.5 s, 4 s) with a short backoff.
+ *   - Only a non-null result is cached as success. After the retry budget is
+ *     exhausted the song is marked "exhausted" so the same page never starts a
+ *     fresh retry cycle forever (no call storm on every render).
+ *   - Concurrent calls for the same song share one in-flight request, so the
+ *     same track is never requested twice at the same time.
  */
 import type { Song } from "@/lib/song/types";
 
@@ -23,37 +27,77 @@ export function songMoodKey(song: Song): string {
     : `${song.provider}:${song.providerId}`;
 }
 
-/**
- * Per-session guard keyed by `songMoodKey`. Success AND null/failure are kept
- * in the set, so an un-inferable song is not retried on every render (no call
- * storm); a genuinely unknown mood stays null and recomputes only after a new
- * page load.
- */
-const attempted = new Set<string>();
+/** Backoff before each retry (2 retries → 1.5 s, 4 s). */
+const RETRY_DELAYS_MS = [1_500, 4_000] as const;
 
-/** Test-only: clear the per-session guard. */
+/** Success cache: key → the mood that was actually inferred. */
+const resolvedMoods = new Map<string, string>();
+/** Songs that failed every retry — skipped for the page lifetime. */
+const exhausted = new Set<string>();
+/** Concurrent de-dupe: key → the single in-flight inference. */
+const inFlight = new Map<string, Promise<string | null>>();
+
+/** Test-only: clear the per-session state. */
 export function __resetSongMoodAttempts(): void {
-  attempted.clear();
+  resolvedMoods.clear();
+  exhausted.clear();
+  inFlight.clear();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function inferWithRetries(
+  key: string,
+  song: Song,
+  retryDelaysMs: readonly number[],
+): Promise<string | null> {
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      const mood = await inferMood({
+        title: song.title,
+        artist: song.artist,
+        genre: song.genre ?? null,
+      });
+      if (mood) {
+        resolvedMoods.set(key, mood);
+        return mood;
+      }
+    } catch {
+      // A thrown inference is treated like a null result: retry, then give up.
+    }
+    if (attempt < retryDelaysMs.length) await sleep(retryDelaysMs[attempt]);
+  }
+  exhausted.add(key);
+  return null;
 }
 
 /**
  * Return `song` with its inferred mood on `song.mood`, or the same `song`
- * untouched when a mood is already present, already attempted, or inference
- * returned null/failed. Never throws; never fabricates.
+ * untouched when a mood is already present, the song already succeeded, the
+ * retry budget is exhausted, or inference never returned a mood. Never throws;
+ * never fabricates.
  */
-export async function resolveSongMood(song: Song): Promise<Song> {
+export async function resolveSongMood(
+  song: Song,
+  options: { retryDelaysMs?: readonly number[] } = {},
+): Promise<Song> {
   if (song.mood?.trim()) return song;
   const key = songMoodKey(song);
-  if (attempted.has(key)) return song;
-  attempted.add(key);
-  try {
-    const mood = await inferMood({
-      title: song.title,
-      artist: song.artist,
-      genre: song.genre ?? null,
+  const cached = resolvedMoods.get(key);
+  if (cached) return { ...song, mood: cached };
+  if (exhausted.has(key)) return song;
+
+  let pending = inFlight.get(key);
+  if (!pending) {
+    const task = inferWithRetries(key, song, options.retryDelaysMs ?? RETRY_DELAYS_MS);
+    pending = task;
+    inFlight.set(key, task);
+    void task.finally(() => {
+      if (inFlight.get(key) === task) inFlight.delete(key);
     });
-    return mood ? { ...song, mood } : song;
-  } catch {
-    return song;
   }
+  const mood = await pending;
+  return mood ? { ...song, mood } : song;
 }

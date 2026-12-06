@@ -16,6 +16,7 @@ import {
   moodBackdropKey,
   moodBackdropSlug,
   moodBackdropUrl,
+  neutralBackdropUrl,
 } from "./moodBackdrop";
 
 describe("moodBackdrop — fallback contract", () => {
@@ -121,5 +122,19 @@ describe("moodBackdropUrl — neutral mood-wall resolution through injected map"
     expect(moodBackdropUrl("Dreamy", "Soul", "1990s", map)).toBe(
       "/assets/pop-mood-backdrop-dreamy-abc.jpg",
     );
+  });
+});
+
+describe("neutralBackdropUrl — the non-mood wall", () => {
+  const map = {
+    "/src/assets/pop/mood-backdrop-dreamy.jpg": "/assets/pop-mood-backdrop-dreamy-abc.jpg",
+  };
+
+  it("resolves the neutral pop wallpaper (not a mood)", () => {
+    expect(neutralBackdropUrl(map)).toBe("/assets/pop-mood-backdrop-dreamy-abc.jpg");
+  });
+
+  it("returns undefined when the neutral asset is absent", () => {
+    expect(neutralBackdropUrl({})).toBeUndefined();
   });
 });

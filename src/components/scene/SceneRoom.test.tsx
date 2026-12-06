@@ -22,18 +22,23 @@ function song(overrides: Partial<Song> = {}): Song {
 }
 
 describe("SceneRoom — the fixed global library environment", () => {
-  it("shows the neutral dreamy mood backdrop by default when a song has no mood", () => {
+  it("shows the neutral, non-mood backdrop (data-mood='none') when a song has no mood", () => {
     for (const themeId of Object.keys(SCENE_THEMES)) {
       const { container, unmount } = render(
         <SceneRoom themeId={themeId as keyof typeof SCENE_THEMES} />,
       );
-      expect(screen.getByTestId(`scene-room-${themeId}`)).toBeTruthy();
+      const room = screen.getByTestId(`scene-room-${themeId}`);
+      expect(room).toBeTruthy();
+      // "No mood" is exposed explicitly and is NOT claimed as a "Dreamy" mood.
+      expect(room.getAttribute("data-mood")).toBe("none");
       // Single sharp backdrop layer — covers the whole room, centered,
       // crop-safe, no letterbox bands, no duplicated blurred fill.
       const main = container.querySelector(
-        `[data-testid='scene-backdrop-main-dreamy']`,
+        `[data-testid='scene-backdrop-main-none']`,
       ) as HTMLElement;
       expect(main).toBeTruthy();
+      // Still a real neutral wall (never an empty frame): the pop dreamy asset
+      // is the neutral wallpaper, not an inferred mood.
       expect(main.style.backgroundImage).toContain("mood-backdrop-dreamy");
       expect(main.style.backgroundSize).toBe("cover");
       // No runtime DOM furniture vector elements are drawn.
@@ -44,10 +49,26 @@ describe("SceneRoom — the fixed global library environment", () => {
 
   it("uses the song's mood backdrop when a mood is present (genre/decade do not pick the image alone)", () => {
     const { container } = render(<SceneRoom themeId="synth" mood="dark" />);
+    const room = screen.getByTestId("scene-room-synth");
+    expect(room.getAttribute("data-mood")).toBe("dark");
     const main = container.querySelector(`[data-testid='scene-backdrop-main-dark']`) as HTMLElement;
     expect(main).toBeTruthy();
     expect(main.style.backgroundImage).toContain("mood-backdrop-dark");
     expect(main.style.backgroundSize).toBe("cover");
+  });
+
+  it("a null mood is never labelled 'Dreamy' — neutral wall + data-mood='none'", () => {
+    const { container } = render(
+      <SceneRoom themeId="gothic" mood={null} genre="Metal" releaseYear={1986} />,
+    );
+    const room = screen.getByTestId("scene-room-gothic");
+    expect(room.getAttribute("data-mood")).toBe("none");
+    // No element claims the "dreamy" mood identity…
+    expect(container.querySelector("[data-testid='scene-backdrop-main-dreamy']")).toBeNull();
+    // …while the neutral wall is still rendered.
+    const main = container.querySelector("[data-testid='scene-backdrop-main-none']") as HTMLElement;
+    expect(main).toBeTruthy();
+    expect(main.style.backgroundImage).toContain("mood-backdrop-dreamy");
   });
 
   it("paints the fallback wall gradient from the theme palette", () => {

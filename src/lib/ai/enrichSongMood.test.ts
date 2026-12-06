@@ -38,7 +38,7 @@ describe("resolveSongMood — journey-time mood enrichment", () => {
   it("leaves the Song untouched (same reference) when inference returns null — never guessed", async () => {
     mockedInferMood.mockResolvedValue(null);
     const s0 = song();
-    const out = await resolveSongMood(s0);
+    const out = await resolveSongMood(s0, { retryDelaysMs: [0, 0] });
     expect(out).toBe(s0);
     expect(out.mood ?? null).toBeNull();
   });
@@ -50,17 +50,65 @@ describe("resolveSongMood — journey-time mood enrichment", () => {
     expect(mockedInferMood).not.toHaveBeenCalled();
   });
 
-  it("dedupes within a session: a repeat call for a null-mood song does not re-call inference", async () => {
+  it("dedupes within a session: after the retry budget is exhausted, a repeat call does not re-call inference", async () => {
     mockedInferMood.mockResolvedValue(null);
-    await resolveSongMood(song());
-    await resolveSongMood(song());
-    expect(mockedInferMood).toHaveBeenCalledTimes(1);
+    const opts = { retryDelaysMs: [0, 0] as const };
+    await resolveSongMood(song(), opts);
+    await resolveSongMood(song(), opts);
+    // 1 initial attempt + 2 retries; the second resolveSongMood adds nothing.
+    expect(mockedInferMood).toHaveBeenCalledTimes(3);
   });
 
   it("resolves cleanly when inference rejects — never throws, mood stays null", async () => {
     mockedInferMood.mockRejectedValue(new Error("boom"));
-    const out = await resolveSongMood(song());
+    const out = await resolveSongMood(song(), { retryDelaysMs: [0, 0] });
     expect(out.mood ?? null).toBeNull();
+    expect(mockedInferMood).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a transient null and uses the successful attempt", async () => {
+    mockedInferMood.mockResolvedValueOnce(null).mockResolvedValueOnce("Dark");
+    const out = await resolveSongMood(song({ genre: "Metal", releaseYear: 1986 }), {
+      retryDelaysMs: [0],
+    });
+    expect(out.mood).toBe("Dark");
+    expect(mockedInferMood).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches a success and never re-infers the same track", async () => {
+    mockedInferMood.mockResolvedValue("Energetic");
+    const opts = { retryDelaysMs: [0, 0] as const };
+    const first = await resolveSongMood(song(), opts);
+    const second = await resolveSongMood(song(), opts);
+    expect(first.mood).toBe("Energetic");
+    expect(second.mood).toBe("Energetic");
+    expect(mockedInferMood).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-applies the cached mood to a later moodless object with the same key", async () => {
+    mockedInferMood.mockResolvedValue("Dark");
+    await resolveSongMood(song(), { retryDelaysMs: [0] });
+    const reMatched = song({ releaseYear: 1986 });
+    const out = await resolveSongMood(reMatched, { retryDelaysMs: [0] });
+    expect(out.mood).toBe("Dark");
+    expect(mockedInferMood).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares one in-flight request for concurrent calls of the same song", async () => {
+    let release!: (mood: string | null) => void;
+    mockedInferMood.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const a = resolveSongMood(song(), { retryDelaysMs: [] });
+    const b = resolveSongMood(song(), { retryDelaysMs: [] });
+    expect(mockedInferMood).toHaveBeenCalledTimes(1);
+    release("Energetic");
+    expect((await a).mood).toBe("Energetic");
+    expect((await b).mood).toBe("Energetic");
+    expect(mockedInferMood).toHaveBeenCalledTimes(1);
   });
 
   it("keying is stable per track and distinct per song", () => {

@@ -18,13 +18,41 @@ import { createServerFn } from "@tanstack/react-start";
 
 import type { Song } from "@/lib/song/types";
 import { extractJsonObject } from "@/lib/llm/poetic-analyzer";
-import { callOpenRouter } from "@/lib/openrouter.server";
+import { callOpenRouter, isOpenRouterConfigured } from "@/lib/openrouter.server";
 import { MOOD_SET } from "./moodInference";
 
 export type InferMoodInput = Pick<Song, "title" | "artist" | "genre">;
 export type InferMoodOutput = {
   mood: string | null;
 };
+
+/**
+ * Per-call budget for one mood inference. Raised from 8 s to 12 s: the mood
+ * prompt is tiny, but cold provider starts and queueing occasionally exceed
+ * 8 s, and a spurious timeout silently degrades to the neutral wall. The
+ * trade-off is that a genuine outage now takes 12 s to surface (per attempt)
+ * before the retry/neutral fallback takes over.
+ */
+export const MOOD_INFERENCE_TIMEOUT_MS = 12_000;
+
+/**
+ * Coarse failure class for observability. Deliberately excludes any prompt or
+ * response content: logs carry the category only, never a title/artist/body.
+ */
+export type MoodFailureCategory =
+  "missing-key" | "timeout" | "parse" | "network" | `http-${number}`;
+
+/** One line per failure — category only, never a body, title, artist or key. */
+function logMoodFailure(category: MoodFailureCategory): void {
+  console.warn(`[mood] inference failed category=${category}`);
+}
+
+function classifyMoodFailure(error: unknown): MoodFailureCategory {
+  const message = error instanceof Error ? error.message : "";
+  if (/timed out|aborted/i.test(message)) return "timeout";
+  const status = /HTTP (\d{3})/.exec(message);
+  return status ? (`http-${status[1]}` as MoodFailureCategory) : "network";
+}
 
 /**
  * Build the Gemini prompt for mood inference. Pure string construction — no
@@ -76,25 +104,38 @@ export async function callGeminiMoodInference(
   options: {
     fetchImpl?: typeof fetch;
     signal?: AbortSignal;
+    /** Receives the coarse failure category (never a body/title/key). */
+    onFailure?: (category: MoodFailureCategory) => void;
   } = {},
 ): Promise<string | null> {
-  return callOpenRouter(
-    [
+  try {
+    const raw = await callOpenRouter(
+      [
+        {
+          role: "system",
+          content:
+            "You are a music mood analyst (never a clinician or diagnostician; you only label a song's mood). You answer with strict JSON only — no markdown, no code fences, no commentary.",
+        },
+        { role: "user", content: prompt },
+      ],
       {
-        role: "system",
-        content:
-          "You are a music mood analyst (never a clinician or diagnostician; you only label a song's mood). You answer with strict JSON only — no markdown, no code fences, no commentary.",
+        temperature: 0,
+        maxTokens: 64,
+        jsonMode: true,
+        signal: options.signal,
+        fetchImpl: options.fetchImpl,
       },
-      { role: "user", content: prompt },
-    ],
-    {
-      temperature: 0,
-      maxTokens: 64,
-      jsonMode: true,
-      signal: options.signal,
-      fetchImpl: options.fetchImpl,
-    },
-  ).catch(() => null);
+    );
+    if (raw === null) {
+      // `callOpenRouter` returns null both when no key is configured and when a
+      // 2xx body cannot be parsed — tell the two apart for the failure log.
+      options.onFailure?.(isOpenRouterConfigured() ? "parse" : "missing-key");
+    }
+    return raw;
+  } catch (error) {
+    options.onFailure?.(classifyMoodFailure(error));
+    return null;
+  }
 }
 
 /**
@@ -110,7 +151,8 @@ export const inferMoodServer = createServerFn({ method: "POST" })
     try {
       const prompt = buildMoodPrompt(data);
       const raw = await callGeminiMoodInference(prompt, {
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(MOOD_INFERENCE_TIMEOUT_MS),
+        onFailure: logMoodFailure,
       });
       if (!raw) return { mood: null } satisfies InferMoodOutput;
       const mood = parseMoodResponse(raw);

@@ -14,16 +14,17 @@
  * The backdrop image is resolved via the canonical Visual Resolver
  * (`resolveSceneVisualSpec`), which runs the exact-match asset registry
  * (FAZ 3.1) and then the multi-axis `moodBackdropUrl` fallback chain
- * (mood+genre+decade → mood). When the song has no mood yet, or the mood's
- * file is absent, a neutral default ("dreamy") is used so the room never
- * renders with an empty frame.
+ * (mood+genre+decade → mood). When the song has no mood yet, a neutral,
+ * non-mood wall is shown (it must never be presented as an inferred "Dreamy"
+ * mood) and the root exposes `data-mood="none"` so "no mood" is distinguishable
+ * from a real mood.
  */
 import type { ReactNode } from "react";
 
 import type { Mood } from "@/lib/ai/moodInference";
 
 import { SCENE_PALETTES, type ScenePalette, type SceneThemeId } from "./scenePalettes";
-import { moodBackdropSlug } from "./moodBackdrop";
+import { moodBackdropSlug, neutralBackdropUrl } from "./moodBackdrop";
 import { eraThemeForYear } from "@/lib/visual/eraThemes";
 import { resolveSceneVisualSpec } from "@/lib/visual/visualResolver";
 
@@ -34,19 +35,12 @@ export type { ScenePalette as SceneTheme } from "./scenePalettes";
 export const SCENE_THEMES = SCENE_PALETTES;
 
 /**
- * Neutral fallback mood used whenever a song has no mood (or its backdrop file
- * is missing). "dreamy" is the least specific mood in MOOD_SET. When a real
- * per-song mood exists its own image is used instead.
- */
-const FALLBACK_MOOD: Mood = "Dreamy";
-
-/**
  * The ambient library room. Children render over the desk zone; the backdrop
  * is the single visual standard (mood wallpapers, see moodBackdrop.ts).
  *
  * `mood` (optional): if a mood-specific wallpaper exists
  * (`src/assets/mood-backdrop-<mood>.png`) its IMAGE is shown; otherwise the
- * neutral `dreamy` image is used. Genre/decade are declared resolver inputs
+ * neutral, non-mood wall is used. Genre/decade are declared resolver inputs
  * (18 Eylül), not yet in code.
  */
 export function SceneRoom({
@@ -71,14 +65,17 @@ export function SceneRoom({
 }) {
   const theme = SCENE_PALETTES[themeId];
   const decade = typeof releaseYear === "number" ? eraThemeForYear(releaseYear).id : null;
+  // A missing mood is NOT "Dreamy": resolve with null so the mood/backdrop
+  // pipeline never receives a fabricated mood, then render the neutral wall.
+  const hasMood = typeof mood === "string" && mood.trim().length > 0;
   const resolution = resolveSceneVisualSpec({
-    mood: mood ?? FALLBACK_MOOD,
+    mood: hasMood ? mood : null,
     genre,
     decade,
     releaseYear,
   });
-  const moodImage = resolution.backdropUrl;
-  const slug = moodBackdropSlug(mood ?? FALLBACK_MOOD);
+  const moodImage = resolution.backdropUrl ?? neutralBackdropUrl();
+  const slug = hasMood ? moodBackdropSlug(mood as string) : "none";
   /*
    * Both darkening scrims fade out when the card is hidden so the poster reads
    * at full brightness; the fade honours prefers-reduced-motion (no transition).
@@ -89,6 +86,7 @@ export function SceneRoom({
   return (
     <div
       data-testid={`scene-room-${themeId}`}
+      data-mood={slug}
       className="pointer-events-none absolute inset-0 overflow-hidden"
       style={{ background: `linear-gradient(to bottom, ${theme.wall[0]}, ${theme.wall[1]})` }}
     >

@@ -59,6 +59,14 @@ function getEnv(name: string): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
+/**
+ * True when a server-side OpenRouter key is configured. Never exposes the key;
+ * lets callers distinguish "not configured" from a provider/parse failure.
+ */
+export function isOpenRouterConfigured(): boolean {
+  return getEnv("OPENROUTER_API_KEY") !== null;
+}
+
 function parseContent(text: string): string | null {
   try {
     const payload = JSON.parse(text) as {

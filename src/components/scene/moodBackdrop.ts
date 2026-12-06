@@ -81,6 +81,14 @@ export function moodBackdropFilename(mood: Mood | string): string {
 export const NEUTRAL_BACKDROP_GENRE = "pop" as const;
 
 /**
+ * Asset ref of the genre-agnostic NEUTRAL wall. This is deliberately NOT a
+ * mood: it is shown when a song has no inferred mood, and callers must never
+ * present it as an inferred "Dreamy". It reuses the least-specific pop
+ * wallpaper so the room never renders an empty frame.
+ */
+export const NEUTRAL_BACKDROP_REF = `${NEUTRAL_BACKDROP_GENRE}/mood-backdrop-dreamy.jpg`;
+
+/**
  * Neutral fallback candidate (most specific first) as `<folder>/mood-backdrop-
  * <mood>.jpg`. The genre+decade axes are resolved by the decade-aware backdrop
  * registry (`backdropRegistry.resolveBackdrop`), so this genre-agnostic fallback
@@ -162,4 +170,14 @@ export function moodBackdropUrlByFilename(
 ): string | undefined {
   if (!filename) return undefined;
   return Object.entries(map).find(([moduleKey]) => moduleKey.endsWith(filename))?.[1];
+}
+
+/**
+ * Resolved URL of the neutral, non-mood wall (see `NEUTRAL_BACKDROP_REF`).
+ * `undefined` only when the neutral asset itself is absent.
+ */
+export function neutralBackdropUrl(
+  map: Record<string, string> = MOOD_BACKDROP_URLS,
+): string | undefined {
+  return moodBackdropUrlByFilename(NEUTRAL_BACKDROP_REF, map);
 }
