@@ -18,6 +18,7 @@ import {
   DECADES,
   decadeForYear,
   normalizeDecade,
+  parseBackdropFile,
   resolveBackdrop,
   type BackdropEntry,
 } from "./backdropRegistry";
@@ -32,6 +33,33 @@ function reg(genre: string, mood: string, decade: string): BackdropEntry {
     assetRef: `${genre}/${mood}-${decade}.webp`,
   };
 }
+
+/**
+ * Fixture registry built through the REAL parser (`parseBackdropFile`) from a
+ * fixed list of module keys. Resolution tests must NOT read `src/assets`:
+ * otherwise every asset PR (1970s, remaining genres…) silently rewrites the
+ * expected result. Naming rule: docs/ASSETS.md.
+ */
+const FIXTURE_KEYS = [
+  "assets/metal/mood-backdrop-dark.jpg", // legacy → metal/Dark/1980s
+  "assets/metal/metal-dark-1990s.webp", // decade-tagged → metal/Dark/1990s
+  "assets/rock/rock-dark-1970s.webp", // rock/Dark: 1970s + 1990s only (no 1980s → tie test)
+  "assets/rock/rock-dark-1990s.webp",
+  "assets/pop/mood-backdrop-dark.jpg", // neutral default wall
+  "assets/pop/mood-backdrop-dreamy.jpg",
+  "assets/pop/mood-backdrop-energetic.jpg",
+  "assets/soul/mood-backdrop-romantic.jpg",
+];
+
+const FIXTURE_REGISTRY: readonly BackdropEntry[] = FIXTURE_KEYS.map(parseBackdropFile).filter(
+  (e): e is BackdropEntry => e !== null,
+);
+
+/** Mirrors the real glob's `?url` shape without touching disk. */
+const fixtureUrl = (assetRef: string | null | undefined): string | undefined =>
+  assetRef ? `/src/assets/${assetRef}` : undefined;
+
+const FIXTURE_DEPS = { registry: FIXTURE_REGISTRY, urlFor: fixtureUrl };
 
 describe("resolveSceneVisualSpec — interactive Song{mood, genre, decade}", () => {
   it("same mood + different decade → differentiatable via eraStyle/eraTheme (not identical visuals)", () => {
@@ -122,16 +150,25 @@ describe("resolveSceneVisualSpec — interactive Song{mood, genre, decade}", () 
     expect(res.fallbackTrace.some((t) => /source=provider/.test(t) && /genre/.test(t))).toBe(false);
   });
 
-  it("preserves existing moodBackdropUrl behavior — valid mood resolves backdrop URL", () => {
-    const res = resolveSceneVisualSpec({ mood: "Dark", genre: "Metal", releaseYear: 2010 });
-    expect(res.backdropUrl).toBeDefined();
-    expect(res.backdropUrl).toContain("mood-backdrop-dark");
+  it("preserves existing moodBackdropUrl behavior — valid mood resolves a backdrop URL", () => {
+    const res = resolveSceneVisualSpec(
+      { mood: "Dark", genre: "Metal", releaseYear: 2010 },
+      FIXTURE_DEPS,
+    );
+    // Fixture has metal/Dark for 1980s + 1990s only → 2010s falls to the
+    // NEAREST decade (1990s, distance 2) rather than 1980s (distance 3).
+    expect(res.backdropUrl).toBe(fixtureUrl("metal/metal-dark-1990s.webp"));
+    expect(res.matchedDecade).toBe("1990s");
+    expect(res.backdropStrategy).toBe("decade");
     expect(res.sceneThemeId).toBe("gothic");
     expect(res.eraTheme).toBeDefined();
   });
 
   it("returns matched decade + exact flag so a later PR can add an era layer", () => {
-    const res = resolveSceneVisualSpec({ mood: "Energetic", genre: "pop", releaseYear: 1985 });
+    const res = resolveSceneVisualSpec(
+      { mood: "Energetic", genre: "pop", releaseYear: 1985 },
+      FIXTURE_DEPS,
+    );
     expect(res.matchedDecade).toBe("1980s");
     expect(res.backdropExact).toBe(true);
     expect(res.backdropStrategy).toBe("exact");
@@ -302,10 +339,45 @@ describe("BACKDROP_REGISTRY — derived from files (no hand-written list)", () =
     }
   });
 
-  it("legacy (decade-less) files are treated as 1980s", () => {
-    const legacy = BACKDROP_REGISTRY.filter((e) => e.assetRef.endsWith(".jpg"));
+  it("legacy (decade-less) names are treated as 1980s", () => {
+    // Inventory-independent predicate: key on the LEGACY naming rule
+    // (`mood-backdrop-<mood>`), not on the extension — decade-tagged files such
+    // as `metal/metal-dark-1990s.jpg` are .jpg too.
+    const legacy = BACKDROP_REGISTRY.filter((e) => /(?:^|\/)mood-backdrop-[^/]+$/.test(e.assetRef));
     expect(legacy.length).toBeGreaterThan(0);
     for (const e of legacy) expect(e.decade).toBe("1980s");
+  });
+
+  it("parseBackdropFile: legacy name → 1980s, decade-tagged name → its decade", () => {
+    // Rule-level proof that does not read src/assets at all.
+    expect(parseBackdropFile("assets/rock/mood-backdrop-dark.jpg")).toMatchObject({
+      genre: "rock",
+      mood: "Dark",
+      decade: "1980s",
+    });
+    expect(parseBackdropFile("assets/metal/metal-dark-1990s.webp")).toMatchObject({
+      genre: "metal",
+      mood: "Dark",
+      decade: "1990s",
+    });
+  });
+
+  it("every entry has a valid decade and its (genre, mood, decade) key is unique", () => {
+    for (const e of BACKDROP_REGISTRY) expect(DECADES).toContain(e.decade);
+    const keys = BACKDROP_REGISTRY.map((e) => `${e.genre}|${e.mood}|${e.decade}`);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("every real entry resolves to itself on an exact genre+mood+decade query", () => {
+    // Invariant, not a path assertion: adding assets keeps this true.
+    for (const e of BACKDROP_REGISTRY) {
+      const res = resolveBackdrop({ mood: e.mood, genre: e.genre, decade: e.decade });
+      expect({ assetRef: e.assetRef, got: res.assetRef, strategy: res.strategy }).toEqual({
+        assetRef: e.assetRef,
+        got: e.assetRef,
+        strategy: "exact",
+      });
+    }
   });
 
   it("genre ids are canonical (folder 'hip-hop' → 'hiphop')", () => {
@@ -321,18 +393,24 @@ describe("BACKDROP_REGISTRY — derived from files (no hand-written list)", () =
   });
 });
 
-describe("resolveSceneVisualSpec — decade-aware integration (real registry)", () => {
+describe("resolveSceneVisualSpec — decade-aware resolution (fixture registry)", () => {
   it("1985 pop energetic is an EXACT 1980s match", () => {
-    const res = resolveSceneVisualSpec({ mood: "Energetic", genre: "pop", releaseYear: 1985 });
+    const res = resolveSceneVisualSpec(
+      { mood: "Energetic", genre: "pop", releaseYear: 1985 },
+      FIXTURE_DEPS,
+    );
     expect(res.exactAssetRef).toBe("pop/mood-backdrop-energetic.jpg");
     expect(res.matchedDecade).toBe("1980s");
     expect(res.backdropExact).toBe(true);
     expect(res.backdropStrategy).toBe("exact");
-    expect(res.backdropUrl).toContain("mood-backdrop-energetic");
+    expect(res.backdropUrl).toBe(fixtureUrl("pop/mood-backdrop-energetic.jpg"));
   });
 
   it("1975 pop energetic is APPROXIMATE (falls back to the 1980s file) — the bug this PR fixes", () => {
-    const res = resolveSceneVisualSpec({ mood: "Energetic", genre: "pop", releaseYear: 1975 });
+    const res = resolveSceneVisualSpec(
+      { mood: "Energetic", genre: "pop", releaseYear: 1975 },
+      FIXTURE_DEPS,
+    );
     expect(res.exactAssetRef).toBe("pop/mood-backdrop-energetic.jpg");
     expect(res.matchedDecade).toBe("1980s");
     expect(res.backdropExact).toBe(false);
@@ -341,18 +419,109 @@ describe("resolveSceneVisualSpec — decade-aware integration (real registry)", 
   });
 
   it("unknown genre falls back to the neutral pop mood wall, reported as default", () => {
-    const res = resolveSceneVisualSpec({ mood: "Dark", genre: "Doom Metal", releaseYear: 1990 });
+    const res = resolveSceneVisualSpec(
+      { mood: "Dark", genre: "Doom Metal", releaseYear: 1990 },
+      FIXTURE_DEPS,
+    );
     expect(res.backdropStrategy).toBe("default");
-    expect(res.backdropUrl).toContain("pop/mood-backdrop-dark");
+    expect(res.backdropUrl).toBe(fixtureUrl("pop/mood-backdrop-dark.jpg"));
     expect(res.backdropExact).toBe(false);
   });
 
   it("provider genre is normalized — iTunes 'R&B/Soul' → soul asset", () => {
-    const res = resolveSceneVisualSpec({ mood: "Romantic", genre: "R&B/Soul", releaseYear: 1985 });
+    const res = resolveSceneVisualSpec(
+      { mood: "Romantic", genre: "R&B/Soul", releaseYear: 1985 },
+      FIXTURE_DEPS,
+    );
     expect(res.exactAssetRef).toBe("soul/mood-backdrop-romantic.jpg");
     expect(res.matchedDecade).toBe("1980s");
     expect(res.backdropExact).toBe(true);
-    expect(res.backdropUrl).toContain("mood-backdrop-romantic");
+    expect(res.backdropUrl).toBe(fixtureUrl("soul/mood-backdrop-romantic.jpg"));
+  });
+});
+
+describe("backdrop resolution contract — explicit (fixture registry, inventory-independent)", () => {
+  it("fixture registry is complete (every fixture key parses via the real rule)", () => {
+    expect(FIXTURE_REGISTRY).toHaveLength(FIXTURE_KEYS.length);
+  });
+
+  it("(a) legacy 1980s file resolves as before — mood-backdrop-<mood> path, decade 1980s", () => {
+    const res = resolveBackdrop(
+      { mood: "Dark", genre: "metal", releaseYear: 1985 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.assetRef).toBe("metal/mood-backdrop-dark.jpg");
+    expect(res.assetRef).toContain("mood-backdrop-dark");
+    expect(res.matchedDecade).toBe("1980s");
+    expect(res.exact).toBe(true);
+    expect(res.strategy).toBe("exact");
+  });
+
+  it("(b) exact genre+mood+decade match for 1990s resolves to the 1990s file", () => {
+    const res = resolveBackdrop(
+      { mood: "Dark", genre: "metal", releaseYear: 1994 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.assetRef).toBe("metal/metal-dark-1990s.webp");
+    expect(res.matchedDecade).toBe("1990s");
+    expect(res.exact).toBe(true);
+    expect(res.strategy).toBe("exact");
+  });
+
+  it("(c) genre without 1990s art falls back per docs/ASSETS.md order (exact→mood→decade)", () => {
+    // pop/Dark exists only as a legacy 1980s file: (a) exact 1990s and (b) same
+    // genre+decade have no candidates, so (c) same genre+mood → nearest decade.
+    const res = resolveBackdrop(
+      { mood: "Dark", genre: "pop", releaseYear: 1994 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.assetRef).toBe("pop/mood-backdrop-dark.jpg");
+    expect(res.matchedDecade).toBe("1980s");
+    expect(res.exact).toBe(false);
+    expect(res.strategy).toBe("decade");
+  });
+
+  it("(d) decade with no art (1960s) falls back to the nearest decade", () => {
+    // rock/Dark exists for 1970s + 1990s; 1960s is nearest to 1970s.
+    const res = resolveBackdrop(
+      { mood: "Dark", genre: "rock", releaseYear: 1965 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.matchedDecade).toBe("1970s");
+    expect(res.exact).toBe(false);
+    expect(res.strategy).toBe("decade");
+  });
+
+  it("(d) equidistant decades tie → the LATER decade wins", () => {
+    // 1980s sits exactly between the 1970s and 1990s rock/Dark files.
+    const res = resolveBackdrop(
+      { mood: "Dark", genre: "rock", releaseYear: 1985 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.assetRef).toBe("rock/rock-dark-1990s.webp");
+    expect(res.matchedDecade).toBe("1990s");
+    expect(res.exact).toBe(false);
+    expect(res.strategy).toBe("decade");
+  });
+
+  it("(e) unknown genre falls back to the neutral default (pop mood wall)", () => {
+    const res = resolveBackdrop(
+      { mood: "Dark", genre: "polka", releaseYear: 1975 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.assetRef).toBe("pop/mood-backdrop-dark.jpg");
+    expect(res.strategy).toBe("default");
+    expect(res.exact).toBe(false);
+  });
+
+  it("(e) unknown genre + unknown mood → neutral dreamy default", () => {
+    const res = resolveBackdrop(
+      { mood: "Ska-Polka", genre: "polka", releaseYear: 1975 },
+      FIXTURE_REGISTRY,
+    );
+    expect(res.assetRef).toBe("pop/mood-backdrop-dreamy.jpg");
+    expect(res.strategy).toBe("default");
+    expect(res.exact).toBe(false);
   });
 });
 
