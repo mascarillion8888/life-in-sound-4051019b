@@ -772,3 +772,18 @@ ef27814  fix(mood): dedupe render-driven 8x mood-inference calls
 
 _Artık son güncelleme: OpenHands (2026-11-11) — §1 git gerçeğine göre TAMAMEN yeniden yazıldı (main 60f6a52, 1037/2 test, tsc 0, lint 0; MERGE DURUMU GitHub API ile doğrulandı); §1b'ye Karar B tasarım dokümanı notu (`docs/architecture/CINEMATIC_LIFE_POSTER.md`) eklendi. DOCS-ONLY, kod değişmedi. Önceki: OpenHands (2026-11-10) — §1 git gerçeğine göre (main 375e0a3) yeniden yazıldı; §5b eklendi._
 _git repo kökünde yaşar. Sohbet geçmişi değil, bu dosya + git log + STATE.md gerçektir._
+
+---
+
+> **NOT (2026-12-06, fix/mood-null-not-dreamy — checkpoint):** Null mood artık
+> "Dreamy" sayılmıyor. `SceneRoom` resolver'a `mood: null` geçirir, nötr duvarı
+> `neutralBackdropUrl()` ile çizer ve kökte `data-mood="none"` yayınlar (gerçek
+> mood → `data-mood="<slug>"`); lore/poster girdileri zaten `song.mood ?? null`.
+> `resolveSongMood` null/hatayı artık önbelleklemez: en fazla 2 retry (1.5 s, 4 s)
+> + in-flight dedupe; bütçe bitince "exhausted" (sayfa başına bir kez). `inferMood`
+> eşzamanlılığı 3 (küçük FIFO kuyruk). Mood timeout adlandırıldı ve 8 s → **12 s**
+> (`MOOD_INFERENCE_TIMEOUT_MS`; bedeli: gerçek kesintide null'a düşmeden önce en
+> fazla 12 s bekleme). Sunucu hataları gövdesiz tek satır loglanır:
+> `[mood] inference failed category=<missing-key|timeout|http-<status>|parse|network>`
+> (başlık/sanatçı/key yok). Kanıt: tsc 0, lint 0, vitest 1310 passed / 2 skipped.
+> Kapsam dışı: src/assets, period/encounter-age, §1.
