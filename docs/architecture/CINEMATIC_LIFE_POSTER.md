@@ -430,6 +430,22 @@ mevcut guard'dan** geçmeli — **yeni desen eklenmez**, `crisisGuard.ts` ve
 | **P1-2** | `feat(poster): üretim kotası + single-flight`   | Kota                      | Anon dahil; eşzamanlılık sınırlı                | kota testi                   | **Evet**        |
 | **P1-3** | `feat(poster): görsel moderasyon kısıtları`     | Moderasyon                | Kişi/logo/kapak reddi                           | prompt/moderasyon testi      | **Evet**        |
 
+> **DURUM NOTU (durum snapshot'ı: 2026-12-07 · doküman: 2026-12-09):** **P0-1 / P0-2 / P0-3 tamamlandı ve `main`'e birleşti**
+> (PR #33, #34, #35). P0-3 kapsamı **A0–A3** zenginleştirmesiyle genişletildi
+> (golden snapshot, texture, frame, portal-grid) — **kod ve testleri hazır, yerel commit
+> bekliyor** (çalışma ağacında; henüz commit/push yok). **F1** backdrop asset audit
+> (ad sözleşmesi + boyut + kapsam matrisi; 19 test) aynı turda eklendi, **kod ve testleri
+> hazır, yerel commit bekliyor**; henüz CI'a bağlı değil. **Yeni hat üretim yoluna bağlı
+> DEĞİL** (yalnız `/dev/poster` önizlemesi; prod'da 404). **P0-4 (UI wiring) ve P0-5
+> (POSTER_STYLE_VERSION + cache) hâlâ BEKLİYOR.** `portal-grid` ana poster değil,
+> isteğe bağlı teknik varyanttır (bkz. HANDOFF §1b.2 "ANA POSTER ≠ PORTAL-GRID").
+>
+> **AÇIKLAMA — "ikinci poster motoru" non-goal'ı (2026-12-09):** §1.3'teki "yeni bir ikinci
+> poster motoru kurmak" ifadesi **onaysız ve paralel** bir üretim motorunu engeller ve
+> non-goal olarak **yürürlükte kalır**. PR #35 ile gelen `src/lib/poster/*` deterministik
+> hattı, sahip onayıyla **P0-3 kapsamında gerçekleşmiş uygulamadır** ve **henüz production'a
+> bağlanmamıştır**. Bu açıklama yeni bir motor veya yeni kapsam izni **DEĞİLDİR**.
+
 ---
 
 ## 9. Sahibin karar vermesi gerekenler (en fazla 8) — **2026-11-14: TÜMÜ ONAYLANDI**

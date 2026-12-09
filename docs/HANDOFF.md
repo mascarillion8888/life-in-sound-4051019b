@@ -16,12 +16,27 @@
 > sonunda. Eski (artık geçersiz) tur notları SİLİNMEDİ → **§1a Geçmiş** altında
 > kısaltıldı. Kural: **git'e güven, dosyaya değil** (AGENTS.md).
 
+> **DOĞRULANMIŞ DURUM SNAPSHOT'I (2026-12-07, OpenHands — salt-okunur denetim):**
+> `main` = **`406fd42`** ("Merge pull request #37 … assets/backdrops-1990s-batch1"),
+> `origin/main` ile **0 ileri / 0 geri**. Çalışma ağacı: **6 modified + 11 untracked**
+> (A0–A3 + F1; ayrıntı **§1e**) — hiçbiri commit edilmedi, staged değişiklik YOK.
+> Doğrulanan kapılar: Vitest **1371 passed / 2 skipped** (102 dosya: 101 passed + 1 skipped);
+> `tsc --noEmit` **0 hata**; `npm run lint` **0 hata**; Prettier
+> `src/**/*.{ts,tsx,json}` **temiz** (portal golden 2026-12-09'da biçimlendirildi, içerik
+> değişmedi). Önceki turların "main 60f6a52 / 1037 test" sabitleri **GEÇERSİZ** — tarihsel
+> kayıt olarak §1a'da durur. **A0–A3 + F1 üretim yoluna BAĞLI DEĞİL**; yeni poster hattı
+> yalnız `/dev/poster` önizlemesinde (üretimde 404) çalışır.
+>
+> **Tarih ayrımı:** Bu blok **2026-12-07 tarihli durum snapshot'ıdır** (HEAD, test ve Git
+> bilgileri o günkü doğrulamaya aittir). Doküman düzenlemesi, sahip onayları ve yeni AI
+> üretim istisnası kararı **2026-12-09** tarihlidir.
+
 > **NOT (2026-11-14, feat/poster-renderer-p0-3 — bu dal, PR açılacak):** Taban
 > `main` = `20b3bb8` (PR #33 ve #34 MERGE EDİLDİ; ön koşul doğrulandı:
 > `src/lib/poster/posterModel.ts` VE `posterLayout.ts` main'de VAR). **P0-3 (kod)
 > yapıldı:** YENİ `src/lib/poster/posterDrawPlan.ts` (+ `.test.ts`, 25 test) — SAF
 > çizim planı: canvas/DOM/ağ/LLM/rastgelelik/Date YOK. `buildPosterDrawPlan(layout,
-> model, assets)` girdisi `PosterLayout` + (`LifePosterModel` VEYA
+model, assets)` girdisi `PosterLayout` + (`LifePosterModel` VEYA
 > `ProviderSafeLifePosterModel`) + enjekte edilmiş backdrop çözücü; çıktı
 > `PosterDrawPlan { version, layoutId, canvas, commands[] }`. Komut türleri: rect,
 > image (cover + odak noktası), gradientScrim, text, line. SIRA: zemin dolgu →
@@ -37,7 +52,7 @@
 > YENİ `src/lib/poster/posterCanvas.ts` (+ `.test.ts`, 5 test) — canvas'a dokunan
 > TEK katman: `renderDrawPlan(ctx, plan, loadedImages)` planı yürütür (görsel
 > yüklenemezse o görseli atlar, asla throw ETMEZ); `exportPosterPng(plan,
-> loadImage)` 2048×3072 PNG üretir (görseller enjekte yükleyiciyle ön-yüklenir;
+loadImage)` 2048×3072 PNG üretir (görseller enjekte yükleyiciyle ön-yüklenir;
 > yükleyici reddederse katı dolguya düşer). YENİ `src/lib/poster/devGuard.ts`
 > (+ `.test.ts`, 3 test) + DEV-YALNIZ önizleme rotası `src/routes/dev.poster.tsx`
 > (`?n=` ile 0/1/3/8/12 varyant) — `beforeLoad` üretim derlemesinde `notFound()`
@@ -52,7 +67,6 @@
 > **NOT (uyarı):** Bu oturumun istemi P0-1'i tarif ediyordu; ancak P0-1 (ve karar
 > kaydı) main'de ZATEN MERGE (PR #33). Kural gereği **git esastır** → yapılan iş
 > sıradaki görev **P0-3**'tür (dallanma adı da bunu yansıtır).
-
 
 > **NOT (2026-11-14, feat/poster-layout-p0-2 — bu dal, PR açılacak):** Taban
 > `main` = `3ad8ee2` (PR #33 MERGE EDİLDİ; ön koşul doğrulandı:
@@ -201,23 +215,22 @@
 > 60f6a52, dal tabanıyla aynı). PR AÇIK, MERGE EDİLMEDİ; force-push YOK.
 
 ```
-Aktif ortam: Freebuff Cloud workspace (Linux checkout) + kullanıcının Windows yereli
-Dal:         docs/cinematic-life-poster-design (bu oturum, docs-only). main = origin/main.
-HEAD:        main 60f6a52 — "Merge pull request #28 from mascarillion8888/fix/lore-filter-polish"
-             60f6a52 — Merge PR #28 (lore filter polish; main = origin/main)
-             e581a6b — Merge PR #27 (feat/lore-cinematic-style)
-             90362cd / e97bf41 — lore filter fix turları (PR #27/#28 gövdesi)
-             (daha eskisi: #26 llm-timeouts, #25 docs/sync-status, #24 hide-card-no-replay-fade,
-             #22 hide-card-poster-and-google-return, #21 card-opacity-and-wallpaper-toggle,
-             #20 collection-supabase-sync, #19 handoff-update, #18 google-link-status,
-             #17 card-heart-and-stage-label, #16 lint-debt, #14 ci-ignore-scripts,
-             #13 real-age-from-birth-year, #12 personal-lore, #10 auth-birth-year)
-Testler:     main (60f6a52): 90 dosya passed / 1 skipped (91); 1037 passed / 2 skipped (1039). vitest v4.1.11, `npm test -- --run` exit 0 (2026-11-11 doğrulandı).
-tsc:         temiz (`npx tsc --noEmit` = 0 hata, 2026-11-11 doğrulandı).
-Lint:        ✅ 0 hata — `npm run lint` exit 0 (2026-11-11 doğrulandı).
+Aktif ortam: OpenHands Cloud workspace (Linux checkout) + kullanıcının Windows yereli
+Dal:         main (durum snapshot'ı 2026-12-07; bu turda dal açılmadı). main = origin/main.
+HEAD:        main 406fd42 — "Merge pull request #37 from mascarillion8888/assets/backdrops-1990s-batch1"
+             a49ec35 — Merge PR #35 (feat/poster-renderer-p0-3)
+             40d880d — assets: 1990s backdrops batch 1 (14 genres, 126 files)
+             (ÖNCEKİ KAYIT — GEÇERSİZ: main 60f6a52 "Merge PR #28", 1037 test; tarihsel olarak burada)
+             (daha eskisi: #33 poster-model-p0-1, #34 poster-layout-p0-2, #28, #27, #26, #25, #24,
+             #22, #21, #20, #19, #18, #17, #16, #14, #13, #12, #10)
+Testler:     main (406fd42): 101 dosya passed / 1 skipped (102); 1371 passed / 2 skipped (1373).
+             Alt kümeler: lib/poster 180 test / 9 dosya; lib/visual 109 test / 2 dosya (2026-12-07 snapshot'ı; 2026-12-09'da aynı sonuçla yeniden koşuldu).
+tsc:         temiz (`npx tsc --noEmit` = 0 hata, 2026-12-07 snapshot'ı; 2026-12-09'da aynı sonuçla yeniden koşuldu).
+Lint:        ✅ 0 hata — `npm run lint` exit 0 (2026-12-07 snapshot'ı; 2026-12-09'da aynı sonuçla yeniden koşuldu).
 Sonar/CI:    ✅ temiz — PR #20/#22/#24'te SonarCloud Code Analysis + CI/verify + Vercel + Vercel Preview Comments tümü başarılı (eski tur).
-Build:       exit 0 (2026-11-10 doğrulandı; bu oturumda build çalıştırılmadı — docs-only).
-Push:        main = origin/main (60f6a52). Bu oturumun dalı docs/cinematic-life-poster-design (docs-only).
+Build:       exit 0 (2026-11-10 doğrulandı; bu doküman turunda build çalıştırılmadı — docs/fixture turu).
+Push:        main = origin/main (406fd42). Bu turda commit/push YOK (docs + fixture biçimlendirme).
+Doğrulama:   yukarıdaki sayılar 2026-12-07 durum snapshot'ıdır; 2026-12-09'da aynı sonuçla yeniden koşuldu.
 NOT (2026-11-10, fix/llm-timeouts-no-body-logs): #11 (phase-1/generation-security) BİRLEŞTİRİLMEDİ (Lovable geçmişi;
              rebase/force-push YOK). #11'den yalnız İKİ parça elle taşındı: (a) summarizer (Groq, orchestra.ts) +
              OpenRouter (openrouter.server.ts) çağrılarına varsayılan 20 sn zaman aşımı (AbortController; çağrı başına
@@ -324,9 +337,12 @@ NOT (2026-11-11, docs/cinematic-life-poster-design): DOCS-ONLY. Yeni tasarım do
              ChatGPT poster görseli bu oturumda erişilebilir DEĞİLDİ → kalite hedefi `VARSAYIM` etiketli.
              `prettier --check docs/architecture/CINEMATIC_LIFE_POSTER.md` temiz.
 
-MERGE DURUMU (kaynak: `gh pr list --state all` + GitHub API, 2026-11-11 doğrulandı):
+MERGE DURUMU (kaynak: `gh pr list --state all` + GitHub API, 2026-11-11 doğrulandı;
+bu turda API'ye SORULMADI — aşağıdaki ek satır `git log`dan okundu):
   - MERGED: #28, #27, #26, #25, #24, #22, #21, #20, #19, #18, #17, #16, #14, #13, #12, #10 (+ #9/#8/#7/#6/#4/#3/#2/#1).
-  - OPEN:   #11 phase-1/generation-security (kod; eski, açık — main'e BİRLEŞTİRİLMEDİ).
+  - MERGED (2026-11-14 sonrası, `git log` kanıtı): **#33** (poster model P0-1), **#34** (poster layout P0-2),
+    **#35** (poster renderer P0-3, `a49ec35`), **#37** (1990s backdrop batch 1, `406fd42`).
+  - OPEN:   #11 phase-1/generation-security (kod; eski, açık — son doğrulama 2026-11-11; bu turda kontrol edilmedi).
   - KAPALI (birleşmedi): #23 docs/handoff-collection-synced, #15 docs/handoff-2026-11-08 (ikisi de docs-only, ESKİ; içerikleri §1 tarafından ikame edildi).
   - DAL:    chore/sonar-maintenance YEREL (push edilmedi, PR YOK). feat/i18n-new-strings YOK (hiç yok).
 
@@ -387,24 +403,49 @@ Doğrula: `git fetch origin && git pull origin main && npm test -- --run && npx 
 - Kalp aria-label'ının ekran okuyucuda büyük harfle duyulabilmesi — küçük erişilebilirlik notu, açık kaldı.
 - Eski turların ayrıntılı kayıtları hâlâ §2 (Lint/Format mimari düzeltmesi, 2026-09-25), §2b (5 Genre
   Backdrop Wiring + R&B/Soul kararı, 2026-09-30), §8 (devir kaydı) ve §9'da durur — burada tekrar edilmez.
+- **2026-11-11 / 2026-11-14 turları (GEÇERSİZ sabitler):** "main = 60f6a52", "1037 test",
+  "feat/poster-renderer-p0-3 — bu dal, PR açılacak", "taban main = 20b3bb8" notları artık geçersizdir.
+  Gerçek: P0-1/P0-2/P0-3 **PR #33/#34/#35 ile birleşti**, `main` = **`406fd42`**, testler **1371/2**.
+  Bu satırlar SİLİNMEDİ — tarihsel kayıt olarak burada durur.
 
 ---
 
-## 1b. ARŞİTEKTÜR KARARI — SİNEMATİK YAŞAM POSTERİ (Karar B) [KARAR VERİLDİ — UYGULANMADI, KULLANICI ONAYI GEREKİR]
+## 1b. ARŞİTEKTÜR KARARI — SİNEMATİK YAŞAM POSTERİ (Karar B) [KARAR VERİLDİ — KISMEN UYGULANDI: P0-1/P0-2/P0-3 `main`'de; ANA POSTER KARARI 2026-12-09 — §1b.2]
 
 **KARAR:** `Dynamic Music Map` / `poeticPoster` altyapısı temel alınarak sinematik yaşam posteri geliştirilecek. Karar VERİLDİ; uygulama ONAYLANMADI (henüz kod/commit yok).
+
+> **DURUM GÜNCELLEMESİ (2026-12-09):** Yukarıdaki "uygulama ONAYLANMADI (henüz kod/commit yok)"
+> satırı **artık geçersizdir** (tarihsel kayıt olarak duruyor). Gerçek: **P0-1, P0-2, P0-3
+> tamamlandı ve `main`'e birleşti** (PR #33/#34/#35); **A0–A3 + F1** zenginleştirmesi yazıldı,
+> test edildi ve **commit bekliyor** (bkz. §1e). Ana posterin **ürün tanımı** ise §1b.2'de
+> (2026-12-09, sahip onaylı) yeniden yazılmıştır.
 
 Hedef: yaşam dönemleri + gerçek kullanıcı şarkı/sanatçı/tür/duygu verisini tek bir uzun, sinematik, deterministik kompozisyonda birleştirmek; başlık + bölüm metinleri + semboller + görsel katmanlar + duygusal akışı tek posterde sunmak; uygun boyutta PNG üretmek. Kompozisyon kullanıcının hikâyesine göre deterministik değişir.
 
 Mimari ilkeler (bağlayıcı):
+
 - 207 manuel mood arka planı KORUNUR (yeni asset üretimi yok bu kararla).
-- Varsayılan hatta runtime AI görsel üretimi EKLENMEZ (ANA_YASA §9).
+- Varsayılan hatta runtime AI görsel üretimi EKLENMEZ (ANA_YASA §9). **[2026-12-09: KISMEN GEÇERSİZ — ana poster için sınırlı, ödemeli, sunucu-taraflı üretim istisnası onaylandı; bkz. §1b.3]**
 - Kullanıcı verisinde olmayan yaş/duygu/olay/şarkı ilişkisi UYDURULMAZ (ANA_YASA §0).
 - Lisansı doğrulanmamış grup logosu/albüm görseli varsayılan postere GÖMÜLMEZ; dış albüm kapağı yalnız RUNTIME URL + harmanizasyon (artworkHarmonize) ile, repo'ya gömülmez; yüklenemezse deterministik yer tutucu (♪ / genre motif), asla kırık kutu.
 - Mevcut `GeneratedPoster` YALNIZCA bu yeni karar yüzünden silinmez/değiştirilmez (İş 3 hero hâlâ orada).
-- Gereksiz ikinci poster motoru OLUŞTURULMAZ — varsa `poeticPoster`/`MasterPoster` halihazırda uzun kompozisyon çiziyor, onu genişlet.
+- Gereksiz ikinci poster motoru OLUŞTURULMAZ — varsa `poeticPoster`/`MasterPoster` halihazırda uzun kompozisyon çiziyor, onu genişlet. **[2026-12-09 NOT: `src/lib/poster/*` deterministik hattı (P0-1/P0-2/P0-3) sahip onayıyla kuruldu ve `main`'e birleşti; bu ilke "onaysız yeni motor" içindir, onaylı hattı kapsamaz — bkz. §1e. `poeticPoster` bugün ithalatçısız (ölü kod) — bkz. §9 teknik borç]**
 
-### 1b.1 Mevcut üç poster yüzeyi (inceleme bulgusu, 2026-10-13)
+### 1b.1 Poster yüzeyleri (2026-12-07 denetimi: ALTI) — tarihsel "üç yüzey" listesi aşağıda korunur
+
+**2026-12-07 denetimi envanteri (kod okumasıyla doğrulandı):**
+
+| #      | Yüzey                                | Dosya                                                                                            | Boyut                        | Durum                                                        |
+| ------ | ------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------- | ------------------------------------------------------------ |
+| **S1** | Master Poster (editoryal sheet, DOM) | `components/results/MasterPosterSheet.tsx` + `MasterPosterCanvas.tsx` + `masterPosterContent.ts` | 1024×1536 (export 2048×3072) | **ÜRETİM** (results + journey modal)                         |
+| **S2** | GeneratedPoster (canvas)             | `ai/posterRenderer.ts` + `ai/posterModel.ts` + `ai/posterHero.ts`                                | 1400×2000                    | **ÜRETİM** (results + PosterLightbox)                        |
+| **S3** | Poetic Music Map                     | `soundmap/poeticPoster.ts`                                                                       | 2400 × ≥3600                 | **ÖLÜ KOD** (ithalatçısı yok)                                |
+| **S4** | Share Poster (story kartı)           | `soundmap/sharePoster.ts`                                                                        | 1080×1920                    | **ÜRETİM** (gallery/SharePosterDialog)                       |
+| **S5** | Legacy SoundMap posteri              | `soundmap/poster.ts` (`downloadPoster`)                                                          | 2000×3000                    | **ÜRETİM** (`/soundmap` → `components/soundmap/Results.tsx`) |
+| **S6** | P0-3 deterministik hat               | `lib/poster/*` (model/layout/drawPlan/canvas + A0–A3)                                            | 2048×3072                    | **PROTOTİP** (`/dev/poster`; üretimde 404)                   |
+
+**Tarihsel kayıt — 2026-10-13 incelemesi ("üç poster yüzeyi", KORUNUR):**
+
 1. `GeneratedPoster` (`src/components/results/GeneratedPoster.tsx`) + `renderPoster` (`src/lib/ai/posterRenderer.ts`): 1400×2000 canvas, tek görünüm — arketip + başlık + mood subheadline (+ İş 3 hero) + 8 şarkı + keywords + "LIFE IN A SOUND". İş 3'ün hero hedefi BUDUR.
 2. `MasterPosterSheet` (`src/components/results/MasterPosterSheet.tsx`) + `MasterPosterCanvas`: DOM/CSS "Dynamic Music Map" görsel yüzeyi; 1024×1536 logical, 2048×3072 html-to-image export; header+era badge'leri, early/peak panel, master albüm çerçevesi, 4 portal, emosyonel dalga (SVG), tracklist, mühür.
 3. `poeticPoster.ts` (`src/lib/soundmap/poeticPoster.ts`): uzun PNG (2400 geniş × akış; min 3600) canvas — Hayat Ağacı, albüm kapaklı bölüm portalları (drawHarmonizedArtwork), çok renkli duygu çizgisi, yaşam playlist'i, life-card grid'i, kapanış alıntıları; seed-deterministik (mulberry32) + EXTRAS_BY_THEME. **Ana geliştirme ADAYI.**
@@ -418,12 +459,53 @@ Not: yukarıdaki tanımlar mevcut inceleme bulgusudur (salt-okunur); kaynak kodd
 > fazlı plan, veri modeli, açık kararlar, görev kırılımı). Aşama 0 incelemesi bu
 > dokümanla büyük ölçüde karşılandı; **uygulama hâlâ onaylı DEĞİL** — doküman §9
 > "sahibin karar vermesi gerekenler" listesi bekliyor.
+> **[2026-12-09: bu satır GEÇERSİZ — §9'un 8 maddesi 2026-11-14'te onaylandı, P0-1/P0-2/P0-3
+> birleşti; bkz. §1e]**
+
+### 1b.2 ANA POSTER ≠ PORTAL-GRID (2026-12-09, sahip onaylı — ÜRÜN KARARI)
+
+Ana poster **sabit sekiz kutulu veya sekiz portallı bir şablon DEĞİLDİR**. Kullanıcının yaş
+dönemleri, şarkıları, müzik dönemleri, mood'ları ve hikâyesi **birlikte** değerlendirilerek
+**kullanıcıya özgü** tasarlanır. Görsel anlatım **AI sanat yönetimi** katmanıyla oluşturulur;
+şarkı, sanatçı, yıl ve yaş gibi **gerçek veriler deterministik** olarak yerleştirilir (uydurma
+YOK — ANA_YASA §0).
+
+Daha önce belirlenen **iki ana poster referansı**, sanatsal kalite ve anlatım standardı olarak
+**korunur**.
+
+**A0–A3 portal-grid yalnızca isteğe bağlı bir teknik varyanttır**
+(`composePosterLayout(model, { layout: "portal-grid" })`) — **ana poster tasarımı DEĞİLDİR** ve
+varsayılan yol değildir (varsayılan `auto` = iki sütun, `layout-v1`). Portal-grid'in sabit 8
+slotu, ana posterin "sabit şablon olmayacak" kararıyla çelişmez; o yalnız bir önizleme/alternatif
+çıktıdır.
+
+Kullanıcının elle ürettiği **genre × era × mood backdrop kütüphanesi** korunur ve ana posterin
+arka plan malzemesi olarak mimaride değerlendirilir. **Asset üretimi ve kod mimarisi paralel
+ilerler**: kod, asset üretimini beklemez; asset üretimi de kod kararlarıyla durdurulmaz.
+
+### 1b.3 AI ana poster üretim politikası (2026-12-09, sahip onaylı)
+
+Ana posterin görsel anlatımı AI ile üretilir; ancak üretim **sınırsız/serbest değildir**:
+
+1. **Ödeme kapısı:** Üretim yalnızca **ödeme doğrulandıktan sonra** başlatılır (Pay Before AI Generation).
+2. **Sunucu tarafı:** Üretim **sunucuda** gerçekleşir; API anahtarları tarayıcıya **verilmez**.
+3. **Kota / maliyet / tekrar deneme:** Üretim başına kota ve maliyet tavanı, sınırlı yeniden deneme
+   (mevcut karar: regenerate tavanı 5/gün) ve tekrar üretim politikası uygulanır.
+4. **Kalite kontrolü:** Çıktı yayınlanmadan önce kalite kontrolünden geçer (moderasyon +
+   kompozisyon/okunabilirlik kabulü).
+5. **Saklama:** Onaylanan çıktı saklanır; tekrar görüntülemede AI **yeniden çağrılmaz**.
+6. **Uyumlandırma AYRI İŞTİR:** Bu kararın `docs/ANA_YASA.md` §9 (runtime görsel üretimi sınırı /
+   "Visual AI offline → onaylı Asset Registry" hedefi) ile uyumlandırılması **ayrı bir mimari
+   değişiklik** olarak ele alınacaktır. Bu aşamada **`ANA_YASA.md` DEĞİŞTİRİLMEZ**; mevcut
+   `cardArtwork.server.ts` istisnası gibi bu da **belgelenmiş, sahibi tarafından onaylanmış** bir
+   istisna olarak kaydedilecektir.
 
 ---
 
 ## 1c. POSTER BOŞ EKRAN BULGUSU (İş 3, teşhis 2026-10-13) — KOD HATASI OLARAK GENİŞLETİLMEZ
 
 Salt-okunur teşhisin sonucu (dosya/satır referanslı):
+
 - `GeneratedPoster` canvas'ı SSR'da boş üretilir; çizim client-side `useEffect` (GeneratedPoster.tsx:19-23) içinde — tasarım gereği (SSR boş çerçeve). `renderPoster` `!ctx` ise erken döner (posterRenderer.ts:140) — gerçek tarayıcıda 2D context her zaman vardır; yalnız jsdom/test ortamında "getContext not implemented" (o yüzden otomatik testler canvas PİKSELİ doğrulayamaz — testler hesaplama/layout doğrular).
 - `results.tsx` çağrı zinciri CANLI: results.tsx:827-832 → `posterForRender ? <GeneratedPoster> : <img posterBackdrop fallback>`; profile null (answered===0) OLSA BİLE fallback IMG gelir (boş ekran değil, pipeline.ts:82).
 - İş 3 hero (Dilim 1+2) boş poster regresyonu: DOĞRULANMIŞ YOK. Dilim 1 heroLines=0'da legacy koordinatları birebir döndürür (posterRenderer.test.ts:15-30); Dilim 2 hero yalnız gerçek infer-edilmiş MOOD_SET mood'undan (results.tsx:517-520; heroForMood uyumsuzu → null). Grounded async çözülmeden hero=null → legacy geçerli poster.
@@ -435,6 +517,7 @@ Salt-okunur teşhisin sonucu (dosya/satır referanslı):
 ## 1d. İŞ 3 — CEVAPLARIN POSTER'E AKIŞI: KARARLAR + DİLİM DURUMU (2026-10-12/13, kayıt)
 
 KARARLAR (kullanıcı onaylı; is-3-poster-hero.md kaydı):
+
 - Seçenek C (hybrid additive): poster = mevcut deterministik `profile.poster` + grounded'tan türeyen TEK satırlık hero; grounded yoksa legacy poster değişmez.
 - hero = tek cümle; story'den VERBATIM alıntı DEĞİL; asla kullanıcının serbest metnini taşımaz.
 - hero GİRDİSİ: kullanıcı metni YOK — yalnız yapısal sinyal (`grounded.dna.musicalIdentity.topMoods[0]`, gerçek infer-edilmiş mood).
@@ -444,20 +527,23 @@ KARARLAR (kullanıcı onaylı; is-3-poster-hero.md kaydı):
 - Dilim 3 (LLM'li hero): İSTEĞE BAĞLI; yalnız AYRI kullanıcı onayıyla (L1/L2/L3 gizlilik zinciri).
 
 DİLİM DURUMU:
+
 - Dilim 1 (21135fe, YEREL): computePosterLayout seam + `PosterModel.hero?` + posterForRender binding. GÖRSEL DEĞİŞİKLİK YOK (hero daima undefined → legacy koordinatlar). Tek başına kural-10 gerektirmez.
 - Dilim 2 (c545879, YEREL): `HERO_BY_MOOD` tr|en + `heroForMood` + results wiring. HERO SATIRI EKRANDA GÖRÜNÜYOR → **KURAL-10 GÖZ ONAYI BEKLİYOR**. "TAMAMLANDI" İŞARETLENMEZ; göz onayına kadar push YOK.
 - Durum özeti: "göz onayı bekliyor, push yok".
 
 ONAY KONTROL LİSTESİ (kullanıcı ekranda görüp "Arayüz Onaylandı" diyecek):
+
 1. `npm run dev`
 2. 8 şarkılık journey (genre'li; grounding mood'u çözer) tamamla — journey.query / `soundmap.journey.v1` seed yeterli
 3. `/results` → "Cinematic Poster" bölümü
 4. TR ve EN geçişi → hero satırı subheadline ALTINDA görünecek, mood'a uygun cümle olmalı
 5. "Download Poster (PNG)" → indirilen PNG'de hero taşmasız yerinde
 6. hero'suz durum: grounded yokken / mood "Unclassified" iken hero GÖRÜNMEMELİ (legacy poster)
-Onay verilince push'a geçilir; öncesi push YOK (21135fe+c545879+39ab4bd birlikte gider).
+   Onay verilince push'a geçilir; öncesi push YOK (21135fe+c545879+39ab4bd birlikte gider).
 
 AÇIK İŞLER (güncel kısa liste):
+
 - İş 3 Dilim 2 kural-10 göz onayı → onay sonrası push
 - İş 3 Dilim 3 (LLM hero) — isteğe bağlı, ayrı onay
 - MusicUniverseHero görsel zenginliği skeleton ile geri kazanım (kural-10)
@@ -468,18 +554,71 @@ AÇIK İŞLER (güncel kısa liste):
 - CrisisGuard negation-aware (DÜŞÜK ÖNCELİK) — olumsuzluk farkındalığı: "suicid değil / intihar etmedim" gibi negatif bağlamların yanlış tetiklenmemesi
 
 KULLANICIDAN BEKLENENLER (kararlar):
+
 - Dilim 2 göz onayı ("Arayüz Onaylandı") → İş 3 push
 - FAZ 4c palette render kaynağı kararı (bkz. §1 AÇIK İŞLER)
 - funk/rnb/gospel override kararı (İSTEĞE BAĞLI)
 - MusicBrainz kaynak kararı (İSTEĞE BAĞLI — lisans askıda)
 
+> **[2026-12-09 DÜZELTMESİ]** Yukarıdaki "Dilim 2 … push YOK" durumu **geçmişte kaldı**:
+> `21135fe` (Dilim 1), `c545879` (Dilim 2, `posterHero.ts`), `39ab4bd` (HANDOFF checkpoint)
+> commit'leri tarihte VAR (yerel bekleme sona ermiş). Kararlar (Seçenek C, mood-only, LLM'siz
+> hero) aynen geçerlidir.
+
 ---
 
-## SONRAKİ ADIM (bir sonraki AI oturumunun ilk okuyacağı) — Aşama 0: Salt-okunur teknik inceleme + onay taslağı
+## 1e. POSTER HATTI — A0–A3 + F1 (snapshot: 2026-12-07 · doküman: 2026-12-09 · KOD/TEST HAZIR, COMMIT BEKLİYOR)
+
+> Durum: **hiçbiri commit edilmedi** (çalışma ağacında: 6 modified + 11 untracked; staged yok).
+> **Hiçbiri üretim yoluna BAĞLI DEĞİL**: `src/lib/poster/*` yalnız `/dev/poster` önizlemesinde
+> kullanılır; rota `beforeLoad` → `devOnlyGuard(import.meta.env.DEV)` ile üretimde 404 döner.
+
+| Aşama  | Kapsam                                             | Ana dosyalar                                                                                                                                      | Test   | Opt-in kanıtı                                                                           |
+| ------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------- |
+| **A0** | Golden snapshot                                    | `posterGolden.test.ts` + `__fixtures__/poster-plan-8.json`                                                                                        | **5**  | Fixture yalnız `UPDATE_POSTER_GOLDEN=1` ile yazılır; default plan bayt-aynı             |
+| **A1** | Texture (paper + vignette)                         | `posterTexture.ts` (+ test) + `posterDrawPlan`/`posterCanvas` hunks                                                                               | **12** | `options.textures` yoksa **0** texture komutu                                           |
+| **A2** | Frame (double-rule / arch / corner-marks)          | `posterDrawPlan.ts` (frame\* fonksiyonları) + `posterFrame.test.ts`                                                                               | **10** | `options.frame` yoksa **0** frame komutu                                                |
+| **A3** | Portal-grid varyantı + boş dönem + font/strict-era | `posterLayout.ts`, `posterModel.ts`, `posterFonts.ts`, `posterBackdrop.ts`, `posterPortal.test.ts`, `poster-plan-portal-8.json`, `dev.poster.tsx` | **29** | `composePosterLayout(model)` → `two-column` / `layout-v1`; `portal-grid` açıkça istenir |
+| **F1** | Backdrop asset audit                               | `visual/assetAudit.ts` (+ test)                                                                                                                   | **19** | Ayrı araç; CI'ya bağlı DEĞİL                                                            |
+
+Toplam: **poster 180 test / 9 dosya**; **visual 109 test / 2 dosya**. `auto` varsayılanı üç
+bağımsız kanıtla korunuyor: (1) A0 golden testi, (2) "auto layout byte-identical when a measurer
+is supplied", (3) `auto.variant === "two-column"` ve `portal-slot` bölgesi yok.
+
+**Model sürümü:** varsayılan `poster-v1` (kimlik değişmez); yalnız `includeEmptyStages: true`
+→ `poster-v2` (şarkısız dönemler `track: null`, gerçek kart kimliği korunur, uydurma yok).
+**Draw-plan sürümü:** `draw-v1` (bilinçli: yeni komut türleri yalnız opt-in; kodda hiçbir cache
+anahtarı sürüme dayanmıyor — gelecekte cache eklenirse plan hash'i kullanılmalı).
+**Bilinen küçük borç:** Cinzel'de `Ş Ğ İ ı ş ğ` yok → fallback font; portal lore tek satır (65 px slot).
+
+---
+
+## SONRAKİ ADIM (bir sonraki AI oturumunun ilk okuyacağı) — 2026-12-09 itibarıyla
 
 > HIZLI ESKİYEN SABİTLER: Başlıkta hash/test sayısı tutma — her oturum başında `git log -1` ile GÜNCEL HEAD'i doğrula; ilgili sabitler (hash, test sayıları, origin/main tipi) yukarıdaki §1 facts bloğundadır ve push edilince eskir.
 
-1. **Doğrula:** `git fetch origin && git log origin/main..HEAD` — beklenen AHEAD 3 (21135fe, c545879, 39ab4bd docs); origin/main=7f71bad; worktree TEMİZ. HEAD dokümandakiyle uyuşmuyorsa git'e güven.
+**Aşama 0 (salt-okunur teknik inceleme + onay taslağı) TAMAMLANDI** — Karar B tasarım
+dokümanı (`docs/architecture/CINEMATIC_LIFE_POSTER.md`) yazıldı, §9'un 8 maddesi
+2026-11-14'te onaylandı, P0-1/P0-2/P0-3 birleşti. Aşağıdaki eski 4 madde tarihsel kayıt
+olarak KORUNUR; güncel sıra:
+
+1. **Commit turu (ayrı onayla):** `feat/poster-a0-a3` dalı → **G1** (A0–A3, 15 dosya, tek
+   commit) + **G2** (F1, 2 dosya) + **G3** (HANDOFF checkpoint) → PR → **merge commit**.
+   Ön koşul: repo-local commit kimliği (`mascarillion8888`); `git add -A` YASAK (hedefli add).
+2. **Tek poster hattı kararı (tasarım):** S1/S2/S6 arasından ürün hattını seç. Öneri:
+   S6 deterministik hattı veri/komut katmanı olarak tut, S1'i görsel şablon olarak koru,
+   `auto` düzenini ana yol yap; `portal-grid` yalnız varyant kalsın (§1b.2). `poeticPoster`
+   (S3) ölü kod — emeklilik kararı sahibin.
+3. **AI ana poster (P1):** §1b.3 politikası (ödeme kapısı → sunucu → kota/KC → saklama) ve
+   **ANA_YASA §9 uyumlandırması ayrı mimari iş** olarak ele alınmalı; S2 güvenlik PR'ı
+   (kota/authz/single-flight) ön koşul.
+4. **P0-4 (UI wiring) / P0-5 (style version + cache)** — ancak 2. maddedeki hat kararından sonra.
+5. **Asset üretimi (kullanıcıda):** eksik dönemler (1960s–70s, 2000s–20s) + kalan genre'ler;
+   kod bunu beklemez, dosya düşünce `import.meta.glob` otomatik görür.
+
+**Tarihsel kayıt — Aşama 0 talimatı (2026-11-14, KORUNUR):**
+
+1. **Doğrula:** `git fetch origin && git log origin/main..HEAD` — beklenen AHEAD 3 (21135fe, c545879, 39ab4bd docs); origin/main=7f71bad; worktree TEMİZ. HEAD dokümandakiyle uyuşmuyorsa git'e güven. **[2026-12-09: bu beklenti GEÇERSİZ — main 406fd42, çalışma ağacı kirli (A0–A3 + F1)]**
 2. **Salt-okunur incele** (dosya değiştirme YOK): `src/lib/soundmap/poeticPoster.ts` (uzun PNG motoru), `src/components/results/MasterPosterSheet.tsx` (DOM yüzeyi) + kullandıkları içerik/tip/yardımcı modüller (`poetic-analyzer.ts` deterministicPoeticAnalysis, `masterPosterContent.ts` RENDER_LABELS, `posterTheme.ts`, `artworkHarmonize.ts`, `lifeCards.ts`, `dynamicThemes.ts`), `results.tsx` bağlantısı (MasterPosterCanvas@results.tsx:708-734), mevcut PNG dışa aktarımı (`html-to-image` MasterPosterCanvas.tsx:34-42 / poeticPoster canvas export), ilgili testler + 207 mood-backdrop varlığı.
 3. **5 soruyu yanıtla:** (1) gerçekte hangi üretim+dışa aktarma zinciri çalışıyor; (2) hangi bileşenler yeniden kullanılabilir; (3) veriler hangi tip/fonksiyon üzerinden geliyor (bu teşhis: data = deterministicPoeticAnalysis chapters{ageRange,narrative,mood} + grounded.dna{topGenres,topArtists,topMoods}/timeline.nodes + posterSongs); (4) ilk prototip için en küçük dosya-değişikliği kümesi; (5) testler+kabul kriterleri. **İnceleme raporu KANIT + dosya yolu + satır numarası içersin.**
 4. **Onay bekle:** Elde edilen inceleme + tasarım önerisini kullanıcıya sun; Kod/commit/push yalnızca kullanıcı "uygula/onaylandı" dedikten sonra. (Karar B kaydı yukarı §1b.)
@@ -496,6 +635,7 @@ basıyordu, HANDOFF bunu "prettier-off ile doğrula" kuralıyla YÖNETİYORDU (k
 değil kök-nedeninden çözmek (DEVELOPMENT_STANDARD "No duplicated code" ruhu).
 
 **NASIL (6 hamle):**
+
 1. **`.prettierrc` + `endOfLine: "auto"`** — prettier artık hem CRLF (Windows
    checkout) hem LF (Linux) kabul eder. Çekirdek çözüm: iki OS'un prettier'i
    artık AYNI kararı veriyor; "prettier-off ile koş" kuralına gerek kalmadı.
@@ -537,6 +677,7 @@ bağlandı; ayrıca daha önce (HEAD 3fa5ec0'da) tamamlanmış iki değişiklik 
 `cover`'a çevrilmesi) tarayıcı koşusuyla birlikte doğrulandı.
 
 **Kod (commit 0d96969, push edildi, no force/rebases):**
+
 1. **`assetRegistry.ts`**
    - `GenreId`'ye `funk` ve `new age` eklendi (hiphop/jazz/reggae zaten vardı).
    - `GENRE_ALIASES`: her yeni genre için aile eşlemesi — funk (`p-funk`), new
@@ -576,6 +717,7 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 **GENRE_ALIASES ile değil**. (NOTLAR §9'a da düşüldü.)
 
 ### 2a. Geçmiş bağlam (özet — tam kayıt PROJECT_STATUS + commit mesajlarında)
+
 - **FAZ 3 (18 Eyl):** kanonik görsel kontrat `Song{mood,genre,decade}` + deterministik `visualResolver`.
 - **FAZ 3.1 (19 Eyl):** exact-match `assetRegistry` (pilot pop×1980s×9; sonra soul 9/9 decade-free) — runtime üretim YOK (§9).
 - **FAZ 3.2 (19 Eyl):** SceneRoom çok-eksenli backdrop (`moodBackdropUrl(mood, genre, decade)` 4-kademeli fallback).
@@ -587,51 +729,84 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 
 ## 3. Kod Tabanı Özeti & Mevcut Durum
 
-- **Scene/backdrop:** `SceneRoom` tek standard; backdrop `moodBackdropUrl(mood, genre, decade)` (fallback: dec×gen×mood → dec×mood → gen×mood → mood; mood yoksa `dreamy`). Decade `eraThemeForYear` (tek kaynak). **2026-09-30:** görsel katman tek keskin `cover` backdrop (blur letterbox katmanı kaldırıldı — 3fa5ec0); genre'e özel backdrop `SCENE_ASSET_REGISTRY` (81 satır) üzerinden, eşleşmesiz genre'ler `pop` nötr mood-wall'a düşer (uydurmaz, ANA_YASA §0).
-- **Asset oranı (2026-09-30, doğrulandı):** tüm `mood-backdrop-*.jpg` setleri (soul/pop/funk/jazz ölçüldü; 9 folder aynı üretimden) **832×1248 = 2:3** (PORTRAIT). Reveal/post er 3:4 (`aspect-[3/4]`) kutuda `cover` ile oynar — cover, boy (2:3) < kutu (3:4) olduğundan YÜKSEKLİK'e ölçekler (dikey doldurma + yan kırpma; başlık metni dikey merkezde korunur, kırpma yataydır, başlık kesilmez). Eski §3 BULGU (soul .png 2:3 vs 3:4 tutarsızlığı) 2026-09-29 restructure'da kaldırılan eski `.png` setine aittir — artık geçerli değil; yeni set uniform 2:3.
-- **Visual katman:** `visualSpec.ts` (kontrat), `visualResolver.ts` (deterministik + `resolveExactAsset`), `assetRegistry.ts` (`SCENE_ASSET_REGISTRY`), `visualSpec.test.ts` (20 test).
+> **2026-12-09 güncellemesi:** aşağıdaki maddeler kod okumasıyla güncellendi; eski ifadeler
+> (ör. "SCENE_ASSET_REGISTRY 81 satır", "resolveExactAsset", "Imagen→Gemini") **kaldırılmış
+> API'leri** anlatıyordu — tarihsel bilgi §2b/§9'da durur.
+
+- **Scene/backdrop:** `SceneRoom` tek standard; çözüm `visualResolver.ts` → **dosyadan türetilen** `BACKDROP_REGISTRY` (`src/lib/visual/backdropRegistry.ts`, `import.meta.glob`) → `backdropUrlByRef`; kayıt eşleşmezse nötr pop mood duvarı (`moodBackdropUrl`). Dönem `eraThemeForYear` (tek kaynak). Elle yazılmış `SCENE_ASSET_REGISTRY`/`resolveExactAsset` **kaldırıldı** (PR #30); kayıt artık dosya adı sözleşmesinden türetilir (docs/ASSETS.md). **Önceki (tarihsel) davranış — 2026-09-30 kaydı:** `moodBackdropUrl(mood, genre, decade)` fallback zinciri `dec×gen×mood → dec×mood → gen×mood → mood` (mood yoksa `dreamy`) idi; bu zincir PR #30 ile dosyadan türetilen dönem-farkındalı kayda taşındı — **güncel davranış DEĞİLDİR**, tarihsel kayıttır.
+- **Asset envanteri (2026-12-07 denetim taraması):** **333 `.jpg`**, **23 genre klasörü**, 9 mood × 23 = **207 legacy** (adlandırma gereği **1980s** sayılır) + **126 dönemli 1990s** dosyası (14 genre). 1960s/1970s/2000s/2010s/2020s = **0 dosya** (yaklaşık eşleşme + `exact:false` bayrağı; renk/grain telafi katmanı henüz YOK).
+- **Asset oranı:** tüm mood-wall setleri **832×1248 = 2:3** (PORTRAIT); reveal/poster 3:4 kutuda `cover` ile dikey doldurur, yatay kırpar (başlık kesilmez).
+- **Visual katman:** `visualSpec.ts` (kontrat), `visualResolver.ts` (deterministik; `resolveBackdropAsset` + `matchedDecade`/`backdropExact`/`backdropStrategy`), `backdropRegistry.ts` (dosyadan türetilen kayıt + `decadeOf`/`resolveBackdrop`), `assetRegistry.ts` (taksonomi: 23 genre, 9 mood, alias), `eraThemes.ts` (dönem paleti). Testler: `visualSpec.test.ts` 90, `assetAudit.test.ts` 19.
+- **Poster hattı (YENİ, prototip):** `src/lib/poster/` — `posterModel.ts` (saf veri modeli, `poster-v1`/`poster-v2`), `posterLayout.ts` (`layout-v1` auto + `layout-v2` portal-grid), `posterDrawPlan.ts` (saf komut akışı; `draw-v1`), `posterCanvas.ts` (tek canvas katmanı + PNG export 2048×3072), `posterTexture.ts` (A1), `posterFonts.ts` (tek font kaynağı), `posterBackdrop.ts` (strict-era), `devGuard.ts`. **Üretimde kullanılmıyor** — yalnız `/dev/poster` (prod 404). Bkz. §1e.
 - **Motorlar:** `musicDnaEngine.ts` (mood-coverage gate), `lifeStoryEngine.ts`, `emotionalTimelineEngine.ts`.
 - **Mood veri yolu:** provider→Song(mood null)→şarkı seçimi→`resolveSongMood`→`Song.mood` persist→SceneRoom backdrop.
 - **Pipeline:** `pipeline.ts` → `generateGroundedAnalysis` (content-keyed memo + fingerprint). `results.tsx` `songs` memo da content-keyed (bkz. §2-6 — korunan pattern).
-- **LLM:** OpenRouter (primary `google/gemini-2.5-flash-lite`, fallback `openrouter/free`; key server-only). Groq summarizer. Artwork: Imagen→Gemini (runtime, §9 geçici istisna).
+- **LLM:** OpenRouter (primary `google/gemini-2.5-flash-lite`, fallback `openrouter/free`; key server-only). Groq summarizer. Görsel: **tek üretici `gemini-2.5-flash-image`** (`art/cardArtwork.server.ts`; Imagen tier 2026-10-12'de kaldırıldı) — runtime, §9 geçici istisna.
 - **Güvenlik:** `src/lib/safety/crisisGuard.ts` — Life Feed serbest metninde 5 dilde deterministik kriz triyajı; kriz notu LLM'e gitmez, kalıcılaşmaz.
 - **Persistence:** `journey-storage.ts` (localStorage) + `journey-remote.ts`/`cards-remote.ts` (Supabase), `cache/supabaseCache.ts` (30s TTL).
-- **Lint mimarisi (YENİ):** ham `eslint .` canonical ve 0/0. prettier-ON (endOfLine:auto). `src/components/ui/**` react-refresh override (vendored). İki dosya-başı disable (gothicArt, LanguageContext) + bir blok-disable (results.tsx content-key memo) — hepsi gerekçeli.
+- **Lint mimarisi:** ham `eslint .` canonical ve 0/0. prettier-ON (endOfLine:auto). `src/components/ui/**` react-refresh override (vendored). İki dosya-başı disable (gothicArt, LanguageContext) + bir blok-disable (results.tsx content-key memo) — hepsi gerekçeli.
 
 ---
 
-## 4. Test / Derleme İstatistikleri (2026-09-30 doğrulandı)
+## 4. Test / Derleme İstatistikleri (2026-12-07 snapshot'ı; 2026-12-09'da aynı sonuçla yeniden doğrulandı)
 
-- **Vitest:** 70 dosya, 716 passed / 2 skipped, 0 failed (718) — `npm test` exit 0. visualSpec 20/20.
-- **TypeScript:** `tsc --noEmit` 0 hata.
-- **Lint:** `npm run lint` (ham eslint, prettier-ON) = **0 error, 0 warning**. Prettier check yeşil.
-- **Build:** `npm run build` exit 0 (2026-09-30) — 81 mood-backdrop .jpg build'e emisyonlandı.
+- **Vitest:** **101 dosya passed / 1 skipped (102)**; **1371 passed / 2 skipped (1373)** — `npx vitest run` exit 0. Alt kümeler: `lib/poster` **180 test / 9 dosya** (devGuard 3, canvas 6, drawPlan 25, frame 10, golden 5, layout 60, model 30, portal 29, texture 12); `lib/visual` **109 test / 2 dosya** (assetAudit 19, visualSpec 90).
+- **TypeScript:** `tsc --noEmit` **0 hata**.
+- **Lint:** `npm run lint` (ham eslint, prettier-ON) = **0 error, 0 warning**.
+- **Prettier:** `src/**/*.{ts,tsx,json}` **temiz** (portal golden 2026-12-09'da biçimlendirildi; içerik/semantik hash değişmedi).
+- **Build:** exit 0 (son doğrulama 2026-11-10; bu turda build çalıştırılmadı — docs/fixture turu).
+- **jsdom notu:** "HTMLCanvasElement's getContext() … without installing the canvas npm package" uyarısı **beklenen** (canvas paketi bilinçli yok); testler piksel değil, hesaplama/layout/komut akışı doğrular.
+
+### 4a. Tarihsel doğrulama kayıtları (arşiv — güncel DEĞİL)
+
+> Bu satırlar önceki turların doğrulama sonuçlarıdır; güncel durum §4'tedir. Silinmedi, arşivlendi.
+> Kaynak: `git show HEAD:docs/HANDOFF.md` (2026-12-09'da doğrulandı).
+
+- **2026-09-30 (o günkü envanter):** **70 dosya**, **716 passed / 2 skipped**, 0 failed (718) —
+  `npm test` exit 0; `visualSpec` 20/20; `tsc --noEmit` 0 hata; `npm run lint` 0 error / 0 warning
+  (prettier-ON, check yeşil); `npm run build` exit 0 — **81** mood-backdrop `.jpg` build'e emisyonlandı.
+- **2026-11-11 (main `60f6a52`):** **90 dosya passed / 1 skipped (91)**; **1037 passed / 2 skipped
+  (1039)**; vitest v4.1.11, `npm test -- --run` exit 0; `tsc --noEmit` 0 hata; `npm run lint` exit 0;
+  build 2026-11-10'da exit 0.
+- **2026-12-07 (main `406fd42`) — GÜNCEL:** §4'teki **102 dosya / 1371 passed / 2 skipped**;
+  2026-12-09'da aynı sonuçla yeniden koşuldu.
 
 ---
 
 ## 5. Açık / Bekleyen İşler
 
 ### AÇIK görsel iş (kullanıcı onaylı, asset üretimi kullanıcıda)
+
 1. ~~BUG 2 — eski `mood-backdrop-*.png` seti metinli~~ **ÇÖZÜLDÜ (2026-09-29 restructure, 3fa5ec0):** text-laden eski `.png` seti kaldırıldı; yerini genre klasörlerinde (`pop/punk/rock/soul/funk/hiphop/jazz/new-age/reggae`) metinsiz `mood-backdrop-<mood>.jpg` setleri aldı.
 2. ~~Soul 3 dosya oran uyuşmazlığı~~ **ÇÖZÜLDÜ:** yeni `.jpg` seti uniform **832×1248 (2:3)**, oran tutarsızlığı yok (2026-09-30 doğrulandı, §3).
 3. **Asset Registry genişlemesi:** ✅ **2026-09-30 — 9 genre kapalı (81 satır, pop/punk/rock/soul/funk/hiphop/jazz/new-age/reggae × 9 mood, hepsi dönemsiz).** Sonraki genişletme 2026-10-10'da 23 genre × 9 mood = 207 satıra taşıdı (derived registry; metal/synth/gothic/grunge da dahil — artık klasörsüz genre kalmadı). Yeni `genre × decade × mood` kombinasyonu ürettikçe manuel kayıt (yalnız onayla; kartezyen matris YOK §10). Yeni exact asset = kural-10 YENİDEN AÇILIR.
 4. **Kart overlay v2:** gerçek `card-templates/*.png` yükle + `CARD_TEMPLATES` eşlemesi; aktifleşince kural-10 aç.
 
 ### Taksonomi / kürasyon (kod hatası değil)
+
 - **TAXONOMY KARARI (2026-09-30, kabul edildi):** `GENRE_ALIASES` `"R&B/Soul" → soul` (assetRegistry.ts:49) bilinçli/uzun süreli eşlemedir — iTunes'un gerçek `primaryGenreName`'i Fat Larry's Band "Breakin' Out" gibi funk-adjacent parçalar için birebir **"R&B/Soul"** döndürür (iTunes'ta "funk" etiketi YOK). Sanatçı-düzeyi üst-üste binmeler (funk olarak bilinen bir ismin soul gösterilmesi) **kod hatası değil, taksonomi/kürasyon meselesidir**; ileride music map işinde manuel artist-override ile ele alınacak, **GENRE_ALIASES değiştirilerek DEĞİL**. (NOTLAR §9 + §2b.)
 
 ### Mimari kararlar (bekleyen)
+
 5. **FAZ 4c — palette kaynağı (KARAR "B" ertelendi):** SceneRoom `sceneThemeFor` kanonik kalıyor; resolver'ın `sceneThemeId`/`palette` çıktısı render'da tüketilmiyor (backdrop/exactAssetRef canlı). İki kaynak farklı sonuç verebilir — bilinen risk. Blast radius: `scenePalettes.ts`, `sceneTheme.ts`, `visualResolver.ts`, `SceneRoom.tsx`, `EraCardReveal.tsx` + 2-3 test.
 6. **MUSIC DNA P0 — (a)+(b) ✅ +(c) ✅ TAMAMLANDI (2026-09-26/27, Kural-10 VERİLDİ):** (a) metadata yetersizken dominantVibe dürüst "Unclassified" (eski "Eclectic Explorer"/"Focused Nostalgic" kaldırıldı — ANA_YASA §0, d49b24d); (b) Emotional Timeline node'ları şarkının kendi mood'undan (STAGE_EMOTION_MATRIX yalnız fallback, cac6372); (c) **kullanıcı serbest metni (`contexts`) artık production'da Life Story'e AKIYOR (655ddae, rule-10, onay VERİLDİ)** — results.tsx Life Feed varsa `buildGroundedLifeContexts(grown, lifeFeedMemories(feed))` ile contextText'i taşıyor; yoksa/eski davranışa degrade (şablon). Önce/sonra kanıtı: şablon vs birebir kullanıcı notu (Temp/kural10-beforeafter.txt); CrisisGuard notta yanlış tetiklemedi.
 7. **P1 kalıntısı:** çoklu-kaynak genre (MusicBrainz/iTunes tekeli), artist metadata, musical characteristics.
 8. **P2 küçük temizlik:** ✅ `posterAlt` EN "Placeholder" metni temizlendi (28ef8ba — accessibility alt, görsel değil). Kaldı: MusicUniverseHero görsel zenginliği skeleton ile geri kazanım (Kural-10); SongUniverseCard'a gerçek `grounded.timeline.nodes`.
 
 ### House-keeping
+
 9. **✅ KAPANDI (2026-09-27) — OpenRouter key canlılığı DOĞRULANDI:** gerçek mood-inference çağrısı (canlı kod yolu: callOpenRouter+buildMoodPrompt+parseMoodResponse) primary model `google/gemini-2.5-flash-lite` ile HTTP 200 döndü, mood "Energetic" (Superstition/Stevie Wonder — doğru). Fallback (`openrouter/free`) AYRICA HTTP 200; fallback'e sessiz düşüş YOK. Kanıt: Temp/openrouter-liveness.txt. Eski key `17f9141` history'de — purge = force-push, YASAK (kalır).
 10. **KAPANDI (kayıt):** HF runtime (server+client dead-code), STEEL age-range çakışması, intensityLabel, preview metadata sözleşmesi, doküman drift'i, lint borcu (bu turda 0/0), bun.lock (gitignore'da).
 11. **✅ KAPANDI (2026-09-26, a18421c) — manuel-şarkı artwork fix'i:** artPatch `searchSongs` query'si title+artist'a genişletildi (itunes-mapping her iki token'ı şart koşuyordu; title-only asla doğrulamıyordu) + artPatch/artStatus 0-bazlı `[i]` keying'e çekildi (1-bazlı `qid` okuyan taraflarla uyuşmuyordu → Purple Rain hep disc, master-frame yanlış kart kapağı) + `posterSongs` master-frame'e artPatch'i taşıyor (fix-1) + journey-yüklenene dek skeleton (fix-2). Tarayıcıda 8/8 kapak + doğru master-frame görüldü, Kural-10 ONAY VERİLDİ. Kod HANDOFF'la aynı checkpoint; kural-10 artık KAPALI.
-12. **✅ KAPANDI (2026-09-26, 82c30f8) — SonarCloud "New-Code dup %3.4>%3" gate'i:** kırmızı X'in kaynağı SonarCloud'du (handoff-check zaten success). Per-file New-Code dup = 172 satır: eraThemes.ts 64 + dictionaries.ts 56 (ikisi de FALSE-POSITIVE/structural production — DOKUNMADI), crisisGuard.test.ts 38 + lifeStory.test 9 + poetic-analyzer.test 5 (test). Yalnız **test** tekrarı action edildi: crisisGuard 5-dilli `it(detect...)` iskeleti iki `it.each` tabloya indirildi (aynı 19 pozitif + 9 negatif cümle, davranış değişmedi). 172−38=134 satır → ~%2.62 (<%3). Eski %3.36→~%2.62. Dictionaries/eraThemes in-repo exclusion (sonar-project.properties) ayrı iş — gerek yok (gate geçer).
+12. **✅ KAPANDI (2026-09-26, 82c30f8) — SonarCloud "New-Code dup %3.4>%3" gate'i:** kırmızı X'in kaynağı SonarCloud'du (handoff-check zaten success). Per-file New-Code dup = 172 satır: eraThemes.ts 64 + dictionaries.ts 56 (ikisi de FALSE-POSITIVE/structural production — DOKUNMADI), crisisGuard.test.ts 38 + lifeStory.test 9 + poetic-analyzer.test 5 (test). Yalnız **test** tekrarı action edildi: crisisGuard 5-dilli `it(detect...)` iskeleti iki `it.each` tabloya indirildi (aynı 19 pozitif + 9 negatif cümle, davranış değişmedi). 172−38=134 satır → ~~%2.62 (<%3). Eski %3.36→~~%2.62. Dictionaries/eraThemes in-repo exclusion (sonar-project.properties) ayrı iş — gerek yok (gate geçer).
 13. **✅ KAPANDI (2026-10-12, 624b650) — Imagen tier kaldırıldı:** birincil Imagen tier'ı `imagen-3.0-generate-002` (`:predict`) v1beta'da 404 NOT_FOUND döndü (canlı probe doğrulandı: GET model + POST :predict → 404; `gemini-2.5-flash-image` → 200, yalnız `generateContent` destekler) → ölü tier kod + testten kaldırıldı; tek üretici `gemini-2.5-flash-image`. Davranış değişmedi (zincir hep Gemini'ye düşüyordu); test "Gemini sole provider — 429 → null, no fallback" olarak yeniden yazıldı. Kapılar: typecheck 0, lint 0, test 821/2, build 0. (Kota/429 meselesi: Gemini free-tier günlük görsel kotası ayrı bir çalıştırma kısıtı olarak kalır — üretimi bloklamaz, kota sıfırlanınca prodüktif test yeniden denenebilir.)
+
+### Poster hattı / commit (2026-12-09 — YENİ)
+
+14. **A0–A3 + F1 commit bekliyor** (§1e): **G1** 15 dosya (tek commit) + **G2** 2 dosya + **G3** HANDOFF checkpoint → `feat/poster-a0-a3` → PR → **merge commit**. Ön koşul: repo-local git kimliği (`mascarillion8888`). Kullanıcı gruplamayı onayladı (2026-12-09); uygulama ayrı turda.
+15. **F1 asset audit CI'da değil** — `npm run audit:assets` benzeri script + CI adımı önerilir (ayrı iş; bu turda eklenmedi).
+16. **Tek poster hattı kararı** (S1/S2/S6 arasından) + **AI ana poster** (§1b.3) + **ANA_YASA §9 uyumlandırması** — ayrı mimari iş; S2 güvenlik PR'ı (kota/authz/single-flight) ön koşul.
+17. **Eksik dönem assetleri** (1960s–70s, 2000s–20s; 9 genre'de 1990s boşluğu) — üretim kullanıcıda; kod beklemez (§1b.2).
 
 ---
 
@@ -645,7 +820,7 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
    - `src/routes/` altında gizlilik/koşullar sayfası YOK (yalnız index/journey/results/soundmap/profile/dev).
    - `src/lib/i18n/dictionaries.ts` içinde "privacy/terms/consent" anahtarı YOK.
    - Hesap silme akışı YOK: `auth.admin`/`deleteUser`/`service_role` istemci tarafında hiç yok
-     (grep: yalnız `rls-live.test.ts` içinde service_role *string* sabiti). KVKK/GDPR için rıza + silme gerekir.
+     (grep: yalnız `rls-live.test.ts` içinde service_role _string_ sabiti). KVKK/GDPR için rıza + silme gerekir.
 2. **LLM uçlarında hız sınırı (rate limit) YOK; yalnız sağlayıcı-tarafı 429 fallback var.**
    - Giriş noktaları `createServerFn` (POST): `generateStory.server.ts:39`, `generateAnalysis.server.ts:111/135`,
      `moodInference.server.ts:104`, `generateCard.server.ts:268`, `cardArtwork.server.ts:409`.
@@ -669,10 +844,16 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 
 ## 6. Sıradaki İş Adımları (Next Steps)
 
+> **2026-12-09 sıralaması** (ayrıntı "SONRAKİ ADIM" + §5/§1e): (1) A0–A3 + F1 commit turu
+> (branch `feat/poster-a0-a3` → PR → merge commit; repo-local kimlik ön koşul), (2) tek poster
+> hattı kararı (S1/S2/S6), (3) AI ana poster + ANA_YASA §9 uyumlandırması (ayrı mimari iş,
+> §1b.3), (4) P0-4/P0-5, (5) asset üretimi (kullanıcıda, kod beklemez).
+> Aşağıdaki eski liste **tarihsel kayıt** olarak KORUNUR.
+
 1. **Sırada (onayla):** MUSIC DNA P0 — (c) ✅ kapandı (655ddae). Kalan P0: tam analitik çekirdek + kullanıcı cevaplarının poster'e akışı (answers-odaklı `analyzeUserJourney` hâlâ ayrı engine, results'ta canlı; grounding ile birleşmesi ayrı karar).
 2. **Kullanıcı işi:** yeni asset kombinasyonları (metal/synth/gothic/grunge klasörleri); music map artist kürasyonu (R&B/Soul→soul sanatçı-özel override'ları).
 3. **FAZ 4c palette kanonik-kaynak kararı** (sceneThemeFor vs resolver) — onaylı olursa.
-4. **POSTER/MUSIC MAP ARKA PLAN sistemi (büyük açık iş, 2026-09-24 planlı):** textless sahne + CSS metin; runtime üretim YOK; 10-15 dominantVibe kombinasyonu için önceden üretilmiş Asset Registry sahnesi; üretim kullanıcı manuel (Hermes toplu üretmez). Ön koşul: dominantVibe gerçek kategori seti netleşmesi (P0 madde a bunu sağladı). BLOCKLU — kod/asset üretimi başlamadı. ✅ **GÖRSEL-API FİZİBİLİTESİ DENENDİ + VAZGEÇİLDİ (2026-09-27):** gerçek görsel-üretim API'si (openai/gpt-5-image, OpenRouter `/api/v1/images`, aspect_ratio 2:3) ile test edildi — teknik olarak MÜMKÜN ama maliyet (~$0.25/görsel), süre (~45-50sn/görsel) ve tutarsız kalite nedeniyle bu yoldan VAZGEÇİLDİ. Kullanıcı kendi elle üreteceği assetlerle devam ediyor (mevcut mood-backdrop-*.png setinin yükseltilmesi).
+4. **POSTER/MUSIC MAP ARKA PLAN sistemi (büyük açık iş, 2026-09-24 planlı):** textless sahne + CSS metin; runtime üretim YOK; 10-15 dominantVibe kombinasyonu için önceden üretilmiş Asset Registry sahnesi; üretim kullanıcı manuel (Hermes toplu üretmez). Ön koşul: dominantVibe gerçek kategori seti netleşmesi (P0 madde a bunu sağladı). BLOCKLU — kod/asset üretimi başlamadı. ✅ **GÖRSEL-API FİZİBİLİTESİ DENENDİ + VAZGEÇİLDİ (2026-09-27):** gerçek görsel-üretim API'si (openai/gpt-5-image, OpenRouter `/api/v1/images`, aspect_ratio 2:3) ile test edildi — teknik olarak MÜMKÜN ama maliyet (~$0.25/görsel), süre (~45-50sn/görsel) ve tutarsız kalite nedeniyle bu yoldan VAZGEÇİLDİ. Kullanıcı kendi elle üreteceği assetlerle devam ediyor (mevcut mood-backdrop-*.png setinin yükseltilmesi). **[2026-12-09: BU KAYIT KORUNUR, ANCAK KONU YENİDEN AÇILDI — sahip, ana posterin görsel anlatımının AI tarafından kullanıcıya özgü üretilmesine karar verdi; üretim ödeme sonrası + sunucu tarafı + kota/KC + saklama sınırlarıyla yapılacak (§1b.3). 2026-09-27'nin maliyet/süre/kalite gerekçesi bu yeni kapsamda yeniden değerlendirilecek; ANA_YASA §9 uyumlandırması ayrı iş.]**
 
 ---
 
@@ -681,8 +862,11 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 - **`git add -A` YASAK:** `settings.json` anahtar taşır; `.claude/` + debris süpürülür. Sadece targeted `git add <path>`.
 - **Key sızdırma:** `ANTHROPIC_AUTH_TOKEN` / `OPENROUTER_API_KEY` commit'lere/log'a asla; `.env*` gitignore'da.
 - **ANA_YASA §0:** Uydurma fallback değerleri YASAK (`Timeless`, `diversity ?? 100`, genre→mood sabit eşleme). Mood bilinmezse null/dreamy.
-- **Runtime görsel üretimi ÇOĞALTMA:** registry seçim katmanıdır; yeni runtime AI üretimi EKLEME (§9; kartezyen matris YOK §10).
+- **Runtime görsel üretimi ÇOĞALTMA:** registry seçim katmanıdır; yeni runtime AI üretimi EKLEME (§9; kartezyen matris YOK §10). **[2026-12-09: tek istisna = ana posterin ödemeli, sunucu-taraflı, kontrollü üretimi (§1b.3) — bu karar uygulanırken "her istekte yeni görsel" servisi EKLENMEZ; mevcut `cardArtwork` hattı gibi tek, belgelenmiş istisna olarak kalır]**
 - **`prettier --write .` / `git add --renormalize` rastgele koşulma** — sadece `--check`'in işaretlediği dosyalar formatlanır (bu turda olduğu gibi).
+- **Golden fixture'ları yeniden üretme:** `UPDATE_POSTER_GOLDEN=1` / `UPDATE_POSTER_PORTAL_GOLDEN=1` yalnız **bilinçli** yeniden üretimde; normal test koşusunda env var set edilmez. Fixture içeriği (komut akışı) **biçimlendirme dışında** değiştirilmez; biçim değişikliğinde semantik hash korunmalı (2026-12-09 örneği).
+- **Yeni poster hattını üretime bağlama:** `src/lib/poster/*` hâlâ prototip; P0-4 kararı (§5-16) verilmeden `results.tsx`/`journey.tsx`'e bağlanmaz.
+- **`ANA_YASA.md` onaysız değiştirilmez:** AI poster istisnasının §9 uyumlandırması ayrı mimari iştir (§1b.3/§5-16).
 - **`bun install` koşulma** — npm projesi; ikinci lockfile üretir (artık gitignore'da ama karışıklık).
 - **results.tsx content-key memo'ya dep eklemeyin** — LLM çift-çağrısı regresyonu (ef27814); disable gerekçesi kodda.
 - Testleri "geçsin diye" zayıflatma.
@@ -694,6 +878,11 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 ---
 
 ## 8. Devir Kaydı (son commit'ler)
+
+> **BEKLEYEN (2026-12-09 — SHA YOK, henüz commit edilmedi):** A0–A3 (G1, 15 dosya) +
+> F1 asset audit (G2, 2 dosya) + HANDOFF checkpoint (G3) çalışma ağacında hazır.
+> Branch `feat/poster-a0-a3` → PR → merge commit planı onaylandı; uygulama ayrı turda.
+> Bu commit'ler oluştuğunda SHA'ları buraya eklenecek (uydurma SHA yazılmaz).
 
 ```
 0d96969  checkpoint: code+assets — 5 new genre backdrop folders wired into scene registry (81 rows, funk/hiphop/jazz/new-age/reggae) + rock/metal genre aliases (Kural-10 VERİLDİ, tarayıcı tek pass — star/Era X, cover, 5 genre)
@@ -752,16 +941,28 @@ ef27814  fix(mood): dedupe render-driven 8x mood-inference calls
 - **artwork doğrulama title+artist şart (2026-09-26, a18421c):** `itunes-mapping.freeTextMatches` HER query token'inin title∪artist birleşiminde olmasını VE hem title hem artist'ta en az birer token olmasını şart koşar. O yüzden manual-song artPatch query'si title-only olamaz — `searchSongs({query: [title, artist].join(" ")})` gerekir; title-only sorguyla **hiçbir** şarkı doğrulanmaz (canlı kanıt: 7/8 "Album art not found"). Ayrıca bu state küçük bir set/oku ekseni uyumsuzluğuyla da bozulurdu: artPatch/artStatus 1-bazlı yazılıp 0-bazlı okunuyordu → ilk şarkı hep disc, son şarkının frame'i öncekinin kapağını gösteriyordu. Kural: state anahtarıyla okuyucu anahtarı AYNI eksende (hepsi 0-bazlı).
 - **P0 (c): "user's own words reach the story" artık GERÇEK (655ddae, Kural-10 VERİLDİ 2026-09-27):** Life Feed notu contextText üzerinden Life Story narrative'ine birebir akıyor. MİMARİ GERÇEK: bu narrative DETERMINISTIK lifeStoryEngine'den gelir (narrative = contextText ?? buildNarrative şablonu) — LLM olan kısım yalnız mood-inference (P0 b). Yani davranış değişikliği tekrar üretilebilir, "sessiz LLM varyasyonu" değil. Kural-10 kanıt yöntemi: `generateGroundedLifeStory`'yi buildGroundedLifeContexts'ın iki varyantıyla çağır (notes'suz=şablon, notes ile=birebir not) — deterministik önce/sonra. Ayrıca yeni veri yolu açıldığı için CrisisGuard `detectCrisisNote(note)`'u her zaman doğrula (not kriz-sinyali içermiyorsa false dönmeli).
 - **OpenRouter key canlılık probe'u (2026-09-27):** mood-inference production yolu HTTP 200 + gerçek mood döndü. Probe reçetesi: src/__probe/ altına vitest testi → dotenv ile .env yükle (key'i YAZDIRMA, yalnız len) → global fetch'i sar (her çağrının {model,status} kaydı) → callOpenRouter + buildMoodPrompt + parseMoodResponse ile GERÇEK song (Superstition) → Temp/ raporu → `rm -rf src/__probe`. Sonra unutma: bunu §5 item 9'dan KAPANDI yap.
-- **Görsel-API fizibilite testi (2026-09-27) — YOL KAPANDI, kullanıcı kararı:** gerçek görsel üretim API'si (OpenRouter `openai/gpt-5-image`) ile test edildi; SONUÇ: teknik olarak mümkün ama maliyet (~$0.25/görsel), süre (~45-50sn/görsel) ve tutarsız kalite → **kullanıcı VAZGEÇTİ, elle üretecek**. Öğrenilen teknik gerçekler: (1) OpenRouter'da görsel üretimi **`/api/v1/images`** endpoint'idir (chat completions DEĞİL; görsel `data[].b64_json` içinde döner, chat'te `message.images[].image_url.url`); (2) `aspect_ratio` ayrı bir API parametresidir — gpt-5-image provider'ı `1:1`/`3:2`/`2:3`/`auto` subset'ini destekler, **`3:4` REDDEDİLİR (400)**; 2:3 → 1024×1536 doğru dikey portre; (3) modelenın önceki chat-completions ~500ms "süre" ölçümü gerçek değildi — doğru `/api/v1/images` çağrısı 44-48sn sürdü; (4) `/credits` cüzdanı `20` gösteriyor ama görsel üretimi 3. görselde `402 Insufficient credits` ile kesti (sunucudaki gerçek bakiye /credits ekranından farklı olabilir — 402 yetkilidir). Bu yoldan dönersek prodüktif bilgi budur; şu an proje **runtime görsel üretimi EKLEMEZ** (ANA_YASA §9 + kullanıcı kararı).
+- **Görsel-API fizibilite testi (2026-09-27) — YOL KAPANDI, kullanıcı kararı:** gerçek görsel üretim API'si (OpenRouter `openai/gpt-5-image`) ile test edildi; SONUÇ: teknik olarak mümkün ama maliyet (~$0.25/görsel), süre (~45-50sn/görsel) ve tutarsız kalite → **kullanıcı VAZGEÇTİ, elle üretecek**. Öğrenilen teknik gerçekler: (1) OpenRouter'da görsel üretimi **`/api/v1/images`** endpoint'idir (chat completions DEĞİL; görsel `data[].b64_json` içinde döner, chat'te `message.images[].image_url.url`); (2) `aspect_ratio` ayrı bir API parametresidir — gpt-5-image provider'ı `1:1`/`3:2`/`2:3`/`auto` subset'ini destekler, **`3:4` REDDEDİLİR (400)**; 2:3 → 1024×1536 doğru dikey portre; (3) modelenın önceki chat-completions ~500ms "süre" ölçümü gerçek değildi — doğru `/api/v1/images` çağrısı 44-48sn sürdü; (4) `/credits` cüzdanı `20` gösteriyor ama görsel üretimi 3. görselde `402 Insufficient credits` ile kesti (sunucudaki gerçek bakiye /credits ekranından farklı olabilir — 402 yetkilidir). Bu yoldan dönersek prodüktif bilgi budur; şu an proje **runtime görsel üretimi EKLEMEZ** (ANA_YASA §9 + kullanıcı kararı). **Durum notu (2026-12-09):** Bu kayıt tarihsel karar olarak korunur; ana poster için ödeme sonrası, sunucu tarafında, kota/maliyet/kalite kontrolü ve saklama sınırlarıyla AI üretimi 2026-12-09'da sahip onayıyla yeniden açılmıştır (bkz. §1b.3). `ANA_YASA.md` §9 uyumlandırması ayrı mimari iştir ve henüz yapılmamıştır.
 - **R&B/Soul → soul bilinçli taksonomi kararıdır, kod hatası değil (2026-09-30):** Fat Larry's Band "Breakin' Out" (funk-adjacent) soul backdrop gösterdiğinde bunun nedeninin YENİ alias ya da funk/soul-hibrit kuralı olmadığı, iTunes'un o parça için gerçek `primaryGenreName`'inin birebir **"R&B/Soul"** olması olduğu canlı probe'uyla doğrulandı (10 sonucun hepsi; "funk" kelimesi geçmiyor). Eşleme uzun süredir var olan `"r&b/soul": "soul"` (assetRegistry.ts:49). **Karar: kabul et** — sanatçı-düzeyi funk/soul üst-üste binmeleri kod değil kürasyon meselesi; ileride music map işinde manuel artist-override ile ele alınacak, GENRE_ALIASES ile DEĞİL.
 - **Bir şarkının "neden soul görseli aldığını" teşhis ederken provider'ın gerçek genre string'ini probe et — alias tablosundan tahmin etme (2026-09-30):** aynı iTunes endpoint + sorgu şekliyle (`itunes.apple.com/search?term=...&media=music&entity=song`) `primaryGenreName`'i oku; GENRE_ALIASES'ta içinde "funk" geçen her girdiyi değil, gerçek girdinin denk geldiği girdiyi göster. Bu, yanlış "hibrit kuralı çok geniş" hipotezini bir canlı veriyle çürüttü.
 - **Asset folder restructure'da {kategori × mood} her yeni kümesi `SCENE_ASSET_REGISTRY`'nin 3 yerini günceller (GenreId union + GENRE_ALIASES + 81-satır registry); glob (`assets/*/mood-backdrop-*.jpg`) dosyaları otomatik görür ama görsel CIKMAZ — satır olmadan her kombinasyon nötr pop wall'a düşer (hata yok, etki yok).** Kural-10 her yeni genre için yeniden açılır (genre'e özel art ortaya çıkar). Aynı `assetRef`'te klasör adı BİREBİR on-disk adı olmalı (`hip-hop/`, `new age/` boşluk/kısa-çizgi korunur). Yeni genre eklerken önce visualSpec.test.ts'teki "eşleşmez" tanığı genre'nin hâlâ kayıtsız olduğunu doğrula (hip-hop→grunge'a taşındı) — kayıtsız bir tanık birden kayıtlı olursa test FLIP eder.
 
 ### Teknik Borç (Bu Oturumdan — Gelecek Oturum İçin)
+
 - **Artist-name keyword hardcoding in `SCENE_KEYWORDS`** (Aretha, Marley, Eminem, Tupac, etc.) — **KISMEN ÇÖZÜLDÜ (2026-10-03):** `sceneThemeFor` artık `song.genre`'yi (normalize edilmiş) **ilk öncelikli sinyal** olarak kullanıyor; artist/title/album keyword'leri **yalnızca `song.genre` boş/undefined olduğunda fallback** olarak devreye giriyor. Bu, ana yolun artık "pure-genre" olduğu anlamına geliyor. Kalan risk: `song.genre` hiç gelmeyen edge case'lerde (manuel şarkı girişi, legacy data) artist keyword'leri hâlâ etkilidir — ileride tamamen pure-genre'e taşınabilir.
 - **Feat. track genre drift** — iTunes featured artist'ın genre'sını track'e yazıyor (Snoop Dogg feat. track'ler Pop/R&B/Soul/Música Mexicana karıştırıyor). Bu, `primaryGenreName` tek başına yetersiz olduğunun bir göstergesi; ileride multi-source genre (MusicBrainz + iTunes) veya artist-level override ile ele alınmalı.
 
+**Poster hattı borçları (2026-12-09 turundan):**
+
+- **Yeni hat üretimde değil:** `src/lib/poster/*` yalnız `/dev/poster`; P0-4 (UI wiring) yapılmadan ürün çıktısı değişmiyor.
+- **Beş paralel poster motoru:** S1 MasterPoster, S2 GeneratedPoster, S4 sharePoster, S5 soundmap/poster, S6 `lib/poster` + **ölü kod S3 `poeticPoster.ts`** (ithalatçısız). Tek-hat kararı (§5-16) verilmeden çoğalma sürer.
+- **F1 audit CI'da değil:** yeni backdrop dosyası ad hatası ancak elle `vitest` ile görülür.
+- **Dönem boşlukları:** 1960s/70s/2000s/2010s/2020s = 0 dosya; 207 legacy dosya "1980s" varsayımıyla etiketli; `exact:false` için renk/grain telafisi YOK.
+- **Tipografi:** Cinzel'de Türkçe `Ş Ğ İ ı ş ğ` yok → tarayıcı fallback'i (ürün posterinde de aynı).
+- **Golden fixture'lar:** A0/A3 golden'ları bu turda ilk kez repoya girecek; `UPDATE_POSTER_*` env var'ları normal koşuda set EDİLMEMELİ.
+- **`draw-v1` sürümü:** yeni komut türleri (texture/frame) eklendi ama sürüm artmadı — bugün güvenli (cache anahtarı sürüme dayanmıyor); gelecekte cache eklenirse plan hash'i kullanılmalı.
+
 ### ÇÖZÜLDÜ — Vercel production build fail'inin kök nedeni (2026-10-03)
+
 - **KÖK NEDEN:** `@tanstack/react-start@1.168.52` — **CVE-2026-102989 / GHSA-qx66-fv34-fjm8** (unauthenticated reflected XSS in server-function responses). Vercel, vulnerable TanStack sürümünü **bilinçli güvenlik gate'iyle** deploy'u engelliyordu (bug değil). Affected: `>=1.143.12, <1.168.60`; fixed **`1.168.60`** (ayrıca `start-server-core` <1.169.39 vulnerable, fixed **1.169.39**).
 - **FIX:** `@tanstack/react-start@^1.168.60`, `react-router@^1.170.41`, `router-plugin@^1.168.42`, `start-server-core@1.169.39` (react-start dependency'si olarak) — commit `78559e1`. Patch-level (1.168.x), breaking change yok.
 - **DOĞRULANDI:** Vercel deployment `78559e1` → **`state=success`** (GitHub commit status: `Vercel | success`). Production artık yeni build (`index-CCC8IgBa.js`).
@@ -770,5 +971,5 @@ ef27814  fix(mood): dedupe render-driven 8x mood-inference calls
 
 ---
 
-_Artık son güncelleme: OpenHands (2026-11-11) — §1 git gerçeğine göre TAMAMEN yeniden yazıldı (main 60f6a52, 1037/2 test, tsc 0, lint 0; MERGE DURUMU GitHub API ile doğrulandı); §1b'ye Karar B tasarım dokümanı notu (`docs/architecture/CINEMATIC_LIFE_POSTER.md`) eklendi. DOCS-ONLY, kod değişmedi. Önceki: OpenHands (2026-11-10) — §1 git gerçeğine göre (main 375e0a3) yeniden yazıldı; §5b eklendi._
+_Artık son güncelleme: OpenHands (2026-12-09) — AŞAMA 1 + 1B (docs + fixture): §1'e doğrulanmış git/test bloğu eklendi (main `406fd42`, 0/0 sync, 1371/2 test, tsc 0, lint 0, prettier temiz); §1a'ya geçersiz-sabit notu; §1b durum güncellendi + **§1b.2 ANA POSTER ≠ PORTAL-GRID** ve **§1b.3 AI ana poster üretim politikası** eklendi; §1b.1 altı yüzeye çıkarıldı (eski üçlü korundu); **§1e A0–A3 + F1** eklendi; §3/§4 güncellendi; §5-14..17, §6/§7/§8/§9 güncellendi; portal golden Prettier ile biçimlendirildi (semantik hash aynı). **ANA_YASA.md DEĞİŞMEDİ**; kod değişmedi; commit/push YOK. Önceki: OpenHands (2026-11-11) — §1 git gerçeğine göre yeniden yazıldı (main 60f6a52, 1037/2 test; artık geçersiz); §1b'ye Karar B tasarım dokümanı notu eklendi._
 _git repo kökünde yaşar. Sohbet geçmişi değil, bu dosya + git log + STATE.md gerçektir._

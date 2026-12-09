@@ -49,6 +49,7 @@ export type LayoutSafeArea = { x: number; y: number; w: number; h: number };
 export type PosterRegionRole =
   | "title"
   | "subtitle"
+  | "portal-slot"
   | "entry-backdrop"
   | "entry-stage"
   | "entry-song"
@@ -58,7 +59,12 @@ export type PosterRegionRole =
   | "footer";
 
 /** Deterministic truncation budget handed to the renderer for text regions. */
-export type TextBudget = { maxLines: number; maxCharsPerLine: number };
+export type TextBudget = {
+  maxLines: number;
+  maxCharsPerLine: number;
+  /** A3 — measured width cap (px). Used only when a measurer is supplied. */
+  maxWidthPx?: number;
+};
 
 export type PosterRegion = {
   role: PosterRegionRole;
@@ -67,9 +73,12 @@ export type PosterRegion = {
   entryIndex: number | null;
   /** Present on text regions; absent on `entry-backdrop`. */
   textBudget?: TextBudget;
+  /** A3 — stage position (0..7) for `portal-slot` regions only. */
+  slotIndex?: number;
 };
 
-export type PosterLayoutVariant = "empty-state" | "large-stacked" | "two-column" | "compact-grid";
+export type PosterLayoutVariant =
+  "empty-state" | "large-stacked" | "two-column" | "compact-grid" | "portal-grid";
 
 export type PosterLayout = {
   version: string;
@@ -108,6 +117,20 @@ const FONT_ESTIMATE = {
   footer: 30,
 };
 
+/** A3 — portal grid: 4 columns × 2 rows, eight fixed life stages. */
+export const PORTAL_COLUMNS = 4;
+export const PORTAL_ROWS = 2;
+export const PORTAL_STAGE_COUNT = PORTAL_COLUMNS * PORTAL_ROWS;
+/** Layout version for the portal variant (the default variant stays layout-v1). */
+export const POSTER_LAYOUT_VERSION_PORTAL = "layout-v2";
+/** Slot weights: stage, song, artist, year, lore. The song gets room for 2 lines. */
+const PORTAL_SLOT_WEIGHTS = [1, 2, 2, 1, 1] as const;
+/** Portal budgets use the size the canvas actually draws (song 44, artist 38). */
+const PORTAL_FONT_ESTIMATE = { ...FONT_ESTIMATE, song: 44, artist: 38 };
+
+/** A3 — opt-in layout selection. Default "auto" keeps the pre-A3 behaviour. */
+export type PosterLayoutOptions = { layout?: "auto" | "portal-grid" };
+
 /** Layout input: the full model or the provider-safe projection (no userNote). */
 export type PosterLayoutInput = LifePosterModel | ProviderSafeLifePosterModel;
 
@@ -138,15 +161,66 @@ function chunkWord(word: string, limit: number): string[] {
   return chunks;
 }
 
+/** Split an over-long word by measured width (grapheme safe). */
+function chunkWordByMeasure(
+  word: string,
+  measure: (value: string) => number,
+  maxWidth: number,
+): string[] {
+  const graphemes = splitGraphemes(word);
+  const chunks: string[] = [];
+  let current = "";
+  for (const grapheme of graphemes) {
+    const candidate = `${current}${grapheme}`;
+    if (current.length > 0 && measure(candidate) > maxWidth) {
+      chunks.push(current);
+      current = grapheme;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks.length > 0 ? chunks : [word];
+}
+
+/** Trim graphemes from the end until `line…` fits the measured width. */
+function ellipsizeToWidth(
+  line: string,
+  measure: (value: string) => number,
+  maxWidth: number,
+): string {
+  const graphemes = splitGraphemes(line);
+  let candidate = `${line}…`;
+  while (graphemes.length > 0 && measure(candidate) > maxWidth) {
+    graphemes.pop();
+    candidate = `${graphemes.join("")}…`;
+  }
+  return candidate;
+}
+
 /**
  * Greedy word-boundary wrap to `budget.maxCharsPerLine`, capped at
  * `budget.maxLines`. Unicode-safe (grapheme aware); a word longer than the line
  * is hard-split; the ellipsis is appended only to the last line when content was
  * dropped. Never throws — empty/whitespace input yields `{ lines: [], truncated: false }`.
+ *
+ * A3: when `measure` is supplied AND `budget.maxWidthPx` is set, line breaking
+ * uses real font metrics instead of character counts. Omitting `measure` keeps
+ * the original character-budget behaviour byte-identical.
  */
-export function truncateToBudget(text: string, budget: TextBudget): TruncatedText {
+export function truncateToBudget(
+  text: string,
+  budget: TextBudget,
+  measure?: (value: string) => number,
+): TruncatedText {
   const maxLines = Math.max(0, Math.floor(budget.maxLines));
   const maxChars = Math.max(1, Math.floor(budget.maxCharsPerLine));
+  const maxWidth =
+    typeof budget.maxWidthPx === "number" && budget.maxWidthPx > 0 ? budget.maxWidthPx : null;
+  const useMeasure = typeof measure === "function" && maxWidth !== null;
+  const fits = (value: string): boolean =>
+    useMeasure ? measure(value) <= maxWidth : value.length <= maxChars;
+
   const normalized = typeof text === "string" ? text.trim() : "";
   if (normalized.length === 0 || maxLines === 0) {
     return { lines: [], truncated: normalized.length > 0 };
@@ -161,7 +235,7 @@ export function truncateToBudget(text: string, budget: TextBudget): TruncatedTex
     const word = token.trim();
     if (word.length === 0) continue;
     const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (candidate.length <= maxChars) {
+    if (fits(candidate)) {
       current = candidate;
       continue;
     }
@@ -173,10 +247,12 @@ export function truncateToBudget(text: string, budget: TextBudget): TruncatedTex
         break;
       }
     }
-    if (word.length <= maxChars) {
+    if (fits(word)) {
       current = word;
     } else {
-      const chunks = chunkWord(word, maxChars);
+      const chunks = useMeasure
+        ? chunkWordByMeasure(word, measure, maxWidth)
+        : chunkWord(word, maxChars);
       for (let i = 0; i < chunks.length; i++) {
         if (lines.length >= maxLines) {
           dropped = true;
@@ -197,7 +273,9 @@ export function truncateToBudget(text: string, budget: TextBudget): TruncatedTex
   }
   if (dropped && lines.length > 0) {
     const last = lines[lines.length - 1];
-    if (!last.endsWith("…")) lines[lines.length - 1] = `${last}…`;
+    if (!last.endsWith("…")) {
+      lines[lines.length - 1] = useMeasure ? ellipsizeToWidth(last, measure, maxWidth) : `${last}…`;
+    }
   }
   return { lines, truncated: dropped };
 }
@@ -291,6 +369,36 @@ function frameRegions(safe: LayoutSafeArea, footerY: number): PosterRegion[] {
   ];
 }
 
+/** A3 — per-variant slot layout for one entry. */
+type EntryRegionSpec = {
+  /** Relative slot heights: stage, song, artist, year, lore. */
+  weights: readonly number[];
+  /** Font estimates used for the fallback character budgets. */
+  fonts: typeof FONT_ESTIMATE;
+  /** Max lines for the artist slot (1 for the legacy variants, 2 for portals). */
+  artistLines: number;
+  /** Horizontal inset of the text column inside the cell (0 = full cell width). */
+  textInset: number;
+  /** When true the budgets carry `maxWidthPx` (measured wrapping). */
+  measured: boolean;
+};
+
+const AUTO_SPEC: EntryRegionSpec = {
+  weights: [1, 1, 1, 1, 1],
+  fonts: FONT_ESTIMATE,
+  artistLines: 1,
+  textInset: 0,
+  measured: false,
+};
+
+const PORTAL_SPEC: EntryRegionSpec = {
+  weights: PORTAL_SLOT_WEIGHTS,
+  fonts: PORTAL_FONT_ESTIMATE,
+  artistLines: 2,
+  textInset: BACKDROP_INSET,
+  measured: true,
+};
+
 /** Emit the per-entry regions for a chapter cell. Geometry is count-only; the
  * lore slot is ALWAYS present, but its budget collapses to 0 lines when the
  * entry has no lore line (the documented "keep the region, budget 0" rule). */
@@ -299,6 +407,7 @@ function entryRegions(
   entryIndex: number,
   entry: { loreLine: string | null },
   loreLines: number,
+  spec: EntryRegionSpec = AUTO_SPEC,
 ): PosterRegion[] {
   const backdropH = Math.max(1, Math.floor(cell.h * BACKDROP_RATIO));
   const bd: Cell = {
@@ -308,50 +417,61 @@ function entryRegions(
     h: backdropH - BACKDROP_INSET,
   };
   const textTop = cell.y + backdropH;
-  const band: Cell = { x: cell.x, y: textTop, w: cell.w, h: cell.h - backdropH };
-  const units = 5;
-  const slotH = Math.max(1, Math.floor((band.h - TEXT_GAP * (units - 1)) / units));
-  const slot = (i: number): Cell => ({
-    x: band.x,
-    y: band.y + i * (slotH + TEXT_GAP),
-    w: band.w,
-    h: slotH,
+  const band: Cell = {
+    x: cell.x + spec.textInset,
+    y: textTop,
+    w: cell.w - spec.textInset * 2,
+    h: cell.h - backdropH,
+  };
+  const totalUnits = spec.weights.reduce((sum, weight) => sum + weight, 0);
+  const unit = Math.max(
+    1,
+    Math.floor((band.h - TEXT_GAP * (spec.weights.length - 1)) / totalUnits),
+  );
+  let cursor = band.y;
+  const slots = spec.weights.map((weight) => {
+    const slot: Cell = { x: band.x, y: cursor, w: band.w, h: Math.max(1, weight * unit) };
+    cursor += slot.h + TEXT_GAP;
+    return slot;
   });
+
+  const budget = (maxLines: number, fontPx: number): TextBudget => {
+    const value: TextBudget = { maxLines, maxCharsPerLine: charsFor(band.w, fontPx) };
+    if (spec.measured) value.maxWidthPx = band.w;
+    return value;
+  };
 
   return [
     { role: "entry-backdrop", box: bd, entryIndex },
     {
       role: "entry-stage",
-      box: slot(0),
+      box: slots[0],
       entryIndex,
-      textBudget: { maxLines: 1, maxCharsPerLine: charsFor(band.w, FONT_ESTIMATE.stage) },
+      textBudget: budget(1, spec.fonts.stage),
     },
     {
       role: "entry-song",
-      box: slot(1),
+      box: slots[1],
       entryIndex,
-      textBudget: { maxLines: 2, maxCharsPerLine: charsFor(band.w, FONT_ESTIMATE.song) },
+      textBudget: budget(2, spec.fonts.song),
     },
     {
       role: "entry-artist",
-      box: slot(2),
+      box: slots[2],
       entryIndex,
-      textBudget: { maxLines: 1, maxCharsPerLine: charsFor(band.w, FONT_ESTIMATE.artist) },
+      textBudget: budget(spec.artistLines, spec.fonts.artist),
     },
     {
       role: "entry-year",
-      box: slot(3),
+      box: slots[3],
       entryIndex,
-      textBudget: { maxLines: 1, maxCharsPerLine: charsFor(band.w, FONT_ESTIMATE.year) },
+      textBudget: budget(1, spec.fonts.year),
     },
     {
       role: "entry-lore",
-      box: slot(4),
+      box: slots[4],
       entryIndex,
-      textBudget: {
-        maxLines: hasLore(entry) ? loreLines : 0,
-        maxCharsPerLine: charsFor(band.w, FONT_ESTIMATE.lore),
-      },
+      textBudget: budget(hasLore(entry) ? loreLines : 0, spec.fonts.lore),
     },
   ];
 }
@@ -392,12 +512,78 @@ function buildVariantRegions(
   return entries.flatMap((entry, i) => entryRegions(cells[i], i, entry, 1));
 }
 
+/** A3 — portal grid cells: `PORTAL_COLUMNS` × `PORTAL_ROWS`, always eight. */
+function portalCells(band: Cell): Cell[] {
+  const colW = Math.floor((band.w - GAP * (PORTAL_COLUMNS - 1)) / PORTAL_COLUMNS);
+  const rowH = Math.floor((band.h - GAP * (PORTAL_ROWS - 1)) / PORTAL_ROWS);
+  const cells: Cell[] = [];
+  for (let row = 0; row < PORTAL_ROWS; row++) {
+    for (let col = 0; col < PORTAL_COLUMNS; col++) {
+      cells.push({
+        x: band.x + col * (colW + GAP),
+        y: band.y + row * (rowH + GAP),
+        w: colW,
+        h: rowH,
+      });
+    }
+  }
+  return cells;
+}
+
+/** A3 — the image area of a portal cell (same inset the legacy variants use). */
+function portalBox(cell: Cell): Cell {
+  return {
+    x: cell.x + BACKDROP_INSET,
+    y: cell.y + BACKDROP_INSET,
+    w: cell.w - BACKDROP_INSET * 2,
+    h: Math.max(1, Math.floor(cell.h * BACKDROP_RATIO) - BACKDROP_INSET),
+  };
+}
+
+/**
+ * A3 — portal-grid regions: eight fixed stage slots plus the entry regions of
+ * whichever stages were answered. Entries are matched by `cardIndex`, so a
+ * missing song never shifts the other portals.
+ */
+function buildPortalRegions(
+  entries: readonly { cardIndex: number; loreLine: string | null }[],
+  band: Cell,
+): PosterRegion[] {
+  const cells = portalCells(band);
+  const regions: PosterRegion[] = cells.map((cell, slotIndex) => ({
+    role: "portal-slot",
+    box: portalBox(cell),
+    entryIndex: null,
+    slotIndex,
+  }));
+
+  const byCard = new Map<number, number>();
+  entries.forEach((entry, entryIndex) => {
+    if (entry.cardIndex < 0 || entry.cardIndex >= PORTAL_STAGE_COUNT) return;
+    if (byCard.has(entry.cardIndex)) return;
+    byCard.set(entry.cardIndex, entryIndex);
+  });
+
+  for (const [cardIndex, entryIndex] of [...byCard.entries()].sort((a, b) => a[0] - b[0])) {
+    regions.push(
+      ...entryRegions(cells[cardIndex], entryIndex, entries[entryIndex], 1, PORTAL_SPEC),
+    );
+  }
+  return regions;
+}
+
 /**
  * Compose the deterministic layout for a poster model (or its provider-safe
  * projection). Geometry depends only on the entry count; the layout never reads
  * `userNote`, so both input shapes yield identical geometry for the same model.
+ *
+ * A3: pass `{ layout: "portal-grid" }` for the eight-stage portal poster. The
+ * default (`"auto"`) is byte-identical to the pre-A3 layout.
  */
-export function composePosterLayout(input: PosterLayoutInput): PosterLayout {
+export function composePosterLayout(
+  input: PosterLayoutInput,
+  options: PosterLayoutOptions = {},
+): PosterLayout {
   const width = input.outputSize.width;
   const height = input.outputSize.height;
   const safeArea: LayoutSafeArea = {
@@ -407,7 +593,6 @@ export function composePosterLayout(input: PosterLayoutInput): PosterLayout {
     h: height - MARGIN * 2,
   };
   const entries = input.entries;
-  const variant = variantForCount(entries.length);
 
   const contentY = safeArea.y + HEADER_H + GAP;
   const footerY = safeArea.y + safeArea.h - FOOTER_H;
@@ -418,6 +603,18 @@ export function composePosterLayout(input: PosterLayoutInput): PosterLayout {
     h: footerY - GAP - contentY,
   };
 
+  if (options.layout === "portal-grid") {
+    return {
+      version: POSTER_LAYOUT_VERSION_PORTAL,
+      layoutId: posterLayoutId(input.id, POSTER_LAYOUT_VERSION_PORTAL),
+      variant: "portal-grid",
+      canvas: { width, height },
+      safeArea,
+      regions: [...frameRegions(safeArea, footerY), ...buildPortalRegions(entries, band)],
+    };
+  }
+
+  const variant = variantForCount(entries.length);
   const regions: PosterRegion[] = [
     ...frameRegions(safeArea, footerY),
     ...buildVariantRegions(variant, entries, band),
