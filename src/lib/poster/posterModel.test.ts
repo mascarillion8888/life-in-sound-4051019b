@@ -73,7 +73,7 @@ describe("composePosterModel — ordering", () => {
     const cards = buildLifeCards();
     const model = composePosterModel(baseInput({ cards: [...cards].reverse() }));
     expect(model.entries.map((e) => e.cardIndex)).toEqual([0, 1]);
-    expect(model.entries.map((e) => e.track.title)).toEqual(["First", "Second"]);
+    expect(model.entries.map((e) => e.track?.title)).toEqual(["First", "Second"]);
   });
 
   it("carries the card's era title as the stage title", () => {
@@ -141,7 +141,7 @@ describe("composePosterModel — entries without songs are skipped", () => {
     const model = composePosterModel(
       baseInput({ progress: progress({ 2: song({ title: "Only" }) }) }),
     );
-    expect(model.entries.map((e) => e.track.title)).toEqual(["Only"]);
+    expect(model.entries.map((e) => e.track?.title)).toEqual(["Only"]);
     expect(model.entries.map((e) => e.cardIndex)).toEqual([1]);
   });
 });

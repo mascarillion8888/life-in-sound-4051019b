@@ -28,6 +28,12 @@ import { decadeOf, type Decade } from "../visual/backdropRegistry";
 /** Model version. Any change bumps the hash of every poster (cache identity). */
 export const POSTER_MODEL_VERSION = "poster-v1";
 
+/**
+ * A3 — version used when `includeEmptyStages` is on. The shape differs (entries
+ * may carry `track: null`), so the id must differ too.
+ */
+export const POSTER_MODEL_VERSION_STAGES = "poster-v2";
+
 /** Canonical 2:3 poster output size (2048×3072) — the approved master size. */
 export const POSTER_OUTPUT_SIZE = { width: 2048, height: 3072 } as const;
 
@@ -45,9 +51,14 @@ export type PosterTrack = {
 export type PosterEntry = {
   /** 0-based journey card position. */
   cardIndex: number;
-  /** Card stage/era title, e.g. "FIRST SPARK". */
+  /** Card stage/era title, e.g. "FIRST SPARK". Always real card data. */
   stageTitle: string;
-  track: PosterTrack;
+  /**
+   * A3 — the resolved track, or `null` when the stage has no song. A null track
+   * never means "unknown song": it means the stage was not answered, so the
+   * renderer draws the stage identity without any song text.
+   */
+  track: PosterTrack | null;
   /** Release year when known; null when the provider did not supply one. */
   releaseYear: number | null;
   /** The listener-assigned life period; null when the listener has not chosen one. */
@@ -92,6 +103,12 @@ export type ComposePosterInput = {
   birthYear?: number | null;
   /** Language the poster was generated from; defaults to "en". */
   language?: string;
+  /**
+   * A3 — when true, every card yields an entry (missing songs get `track: null`)
+   * so the eight life stages keep a fixed order and geometry. Default false
+   * keeps the pre-A3 behaviour: unanswered stages are skipped.
+   */
+  includeEmptyStages?: boolean;
 };
 
 /** A model with the user note stripped out — the only shape safe to hand a provider. */
@@ -112,21 +129,25 @@ function finiteOrNull(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function buildEntry(card: LifeCard, song: Song, input: ComposePosterInput): PosterEntry {
-  const releaseYear = finiteOrNull(song.releaseYear);
+function buildEntry(card: LifeCard, song: Song | null, input: ComposePosterInput): PosterEntry {
+  const releaseYear = song ? finiteOrNull(song.releaseYear) : null;
   return {
     cardIndex: card.index,
     stageTitle: card.eraTitle,
-    track: {
-      provider: song.provider,
-      providerId: song.providerId,
-      title: song.title,
-      artist: song.artist,
-    },
+    // A3 — a stage without a song keeps its REAL card identity and a null track.
+    // Nothing is invented: every song-derived field stays null.
+    track: song
+      ? {
+          provider: song.provider,
+          providerId: song.providerId,
+          title: song.title,
+          artist: song.artist,
+        }
+      : null,
     releaseYear,
-    period: isPeriod(song.period) ? song.period : null,
-    mood: trimOrNull(song.mood),
-    genre: normalizeGenre(song.genre),
+    period: song && isPeriod(song.period) ? song.period : null,
+    mood: song ? trimOrNull(song.mood) : null,
+    genre: song ? normalizeGenre(song.genre) : null,
     decade: decadeOf(null, releaseYear),
     loreLine: trimOrNull(input.loreLines?.[card.index]),
     userNote: trimOrNull(input.notes?.[card.index]),
@@ -150,15 +171,18 @@ export function posterModelId(model: Omit<LifePosterModel, "id">): string {
  */
 export function composePosterModel(input: ComposePosterInput): LifePosterModel {
   const ordered = [...input.cards].sort((a, b) => a.index - b.index);
+  const includeEmptyStages = input.includeEmptyStages === true;
   const entries: PosterEntry[] = [];
   for (const card of ordered) {
     const song = input.progress.songs?.[card.songIndex];
-    if (!song) continue;
-    entries.push(buildEntry(card, song, input));
+    if (!song && !includeEmptyStages) continue;
+    entries.push(buildEntry(card, song ?? null, input));
   }
 
   const base = {
-    version: POSTER_MODEL_VERSION,
+    // A3 — the empty-stage shape is a distinct model version; the answered-only
+    // shape keeps the original version so its id stays byte-identical.
+    version: includeEmptyStages ? POSTER_MODEL_VERSION_STAGES : POSTER_MODEL_VERSION,
     outputSize: POSTER_OUTPUT_SIZE,
     entries,
     generatedFromLanguage: input.language?.trim() || "en",
