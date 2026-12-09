@@ -220,6 +220,10 @@ function moodOrder(mood: string): number {
   return MOOD_ORDER.get(mood) ?? Number.MAX_SAFE_INTEGER;
 }
 
+function compareAssetRefs(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
 function buildCoverage(registry: readonly BackdropEntry[]): AssetCoverage {
   const matrix = emptyMatrix();
   for (const entry of registry) {
@@ -258,7 +262,7 @@ function buildCoverage(registry: readonly BackdropEntry[]): AssetCoverage {
 /** Run every F1 check. Pure: all inputs are injected, nothing is read from disk. */
 export function auditAssets(options: AssetAuditOptions): AssetAuditReport {
   const parse = options.parse ?? parseBackdropFile;
-  const refs = [...options.assetRefs].sort();
+  const refs = [...options.assetRefs].sort(compareAssetRefs);
   const refSet = new Set(refs);
   const registryRefs = new Set(options.registry.map((e) => e.assetRef));
 
@@ -290,7 +294,7 @@ export function auditAssets(options: AssetAuditOptions): AssetAuditReport {
 
   const duplicates = [...byKey.entries()]
     .filter(([, assetRefs]) => assetRefs.length > 1)
-    .map(([key, assetRefs]) => ({ key, assetRefs: [...assetRefs].sort() }));
+    .map(([key, assetRefs]) => ({ key, assetRefs: [...assetRefs].sort(compareAssetRefs) }));
 
   const orphans = options.registry
     .filter((entry) => !refSet.has(entry.assetRef))
