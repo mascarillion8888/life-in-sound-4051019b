@@ -1,0 +1,50 @@
+{
+  "current": 2,
+  "answers": {
+    "1": "Dreams"
+  },
+  "songs": {
+    "1": {
+      "provider": "manual",
+      "providerId": "manual-dreams",
+      "title": "Dreams",
+      "artist": "Fleetwood Mac",
+      "album": "Rumours",
+      "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/f/fb/FMacRumours.PNG",
+      "releaseYear": 1977,
+      "isrc": null,
+      "genre": "rock",
+      "mood": "Nostalgic",
+      "period": "childhood"
+    }
+  },
+  "encounters": {
+    "1": [
+      {
+        "id": "sparse-1",
+        "stageQuestionId": 1,
+        "age": {
+          "kind": "exact",
+          "value": 7
+        },
+        "story": "One song, one room, one version of home.",
+        "emotion": "wonder",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-dreams",
+            "title": "Dreams",
+            "artist": "Fleetwood Mac",
+            "album": "Rumours",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/f/fb/FMacRumours.PNG",
+            "releaseYear": 1977,
+            "isrc": null,
+            "genre": "rock",
+            "mood": "Nostalgic",
+            "period": "childhood"
+          }
+        ]
+      }
+    ]
+  }
+}

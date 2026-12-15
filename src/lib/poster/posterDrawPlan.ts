@@ -28,7 +28,15 @@
 import { resolveCardVars } from "@/lib/art/cardThemeV3";
 import { hexToRgb } from "@/components/scene/scenePalettes";
 import { RENDER_LABELS } from "@/lib/soundmap/masterPosterContent";
-import type { LifePosterModel, PosterEntry, ProviderSafeLifePosterModel } from "./posterModel";
+import {
+  isPosterModelV3,
+  type LifePosterModel,
+  type LifePosterModelV3,
+  type PosterEntry,
+  type PosterStageV3,
+  type PosterTrackV3,
+  type ProviderSafeLifePosterModel,
+} from "./posterModel";
 import {
   truncateToBudget,
   type LayoutBox,
@@ -49,6 +57,20 @@ export type { FontToken };
 
 /** Draw-plan version. Bumping it invalidates any cached plan. */
 export const POSTER_DRAW_PLAN_VERSION = "draw-v1";
+/** V3 multi-encounter draw plan. */
+export const POSTER_DRAW_PLAN_VERSION_V3 = "draw-v3";
+/** P5 integrated cinematic draw plan. */
+export const POSTER_DRAW_PLAN_VERSION_P5 = "draw-p5";
+
+/** P5 structural palette: deep ink, gold/bronze rules, warm editorial text. */
+export const P5_COLORS = {
+  ink: "#06050a",
+  deep: "#17100b",
+  gold: "#c9a45c",
+  bronze: "#8a6a35",
+  cream: "#f4e8d2",
+  muted: "#b9a98d",
+} as const;
 
 /** A2 — frame vocabulary. */
 export type PosterFrameStyle = "double-rule" | "arch" | "corner-marks";
@@ -59,15 +81,57 @@ export type TextAlign = "left" | "center" | "right";
 /** Scrim gradient direction (dark→transparent). */
 export type ScrimDirection = "to-top" | "to-bottom";
 
+/** One segment of a stroked/filled vector path. */
+export type PathSegment =
+  | { kind: "move"; x: number; y: number }
+  | { kind: "line"; x: number; y: number }
+  | { kind: "quadratic"; cx: number; cy: number; x: number; y: number }
+  | { kind: "bezier"; c1x: number; c1y: number; c2x: number; c2y: number; x: number; y: number };
+
 /** One ordered draw instruction. */
 export type DrawCommand =
   | { kind: "rect"; box: LayoutBox; fill: string }
+  | {
+      kind: "linearGradient";
+      box: LayoutBox;
+      from: string;
+      to: string;
+      direction: ScrimDirection;
+    }
+  | {
+      kind: "radialGradient";
+      box: LayoutBox;
+      center: { x: number; y: number };
+      radius: number;
+      from: string;
+      to: string;
+    }
+  | {
+      kind: "path";
+      segments: PathSegment[];
+      stroke?: string;
+      fill?: string;
+      width: number;
+      opacity?: number;
+    }
+  | {
+      kind: "circle";
+      cx: number;
+      cy: number;
+      r: number;
+      stroke?: string;
+      fill?: string;
+      width: number;
+      opacity?: number;
+    }
   | {
       kind: "image";
       src: string;
       box: LayoutBox;
       fit: "cover";
       focal: { x: number; y: number };
+      /** P5 medallions clip the image; absent keeps the legacy rectangle. */
+      shape?: "rect" | "circle";
     }
   | { kind: "gradientScrim"; box: LayoutBox; from: string; to: string; direction: ScrimDirection }
   | {
@@ -112,6 +176,8 @@ export type BackdropAsset = { src: string; focal?: { x: number; y: number } };
 export type PosterAssets = {
   /** Backdrop asset for an entry, or null when none resolves (base fill stays). */
   backdropFor: (entry: PosterEntry) => BackdropAsset | null;
+  /** V3 — backdrop for a whole stage, resolved from its first track with a known year. */
+  backdropForStage?: (stage: PosterStageV3) => BackdropAsset | null;
 };
 
 /** The frame text (title/subtitle/footer), resolved from existing labels only. */
@@ -497,7 +563,8 @@ export function frameRadiusFor(box: LayoutBox): number {
  * a double rule for the editorial two-column, corner marks for the dense grid.
  */
 export function frameStyleFor(variant: PosterLayoutVariant): PosterFrameStyle {
-  if (variant === "compact-grid") return "corner-marks";
+  if (variant === "compact-grid" || variant === "stage-grid") return "corner-marks";
+  if (variant === "p5-main") return "double-rule";
   if (variant === "empty-state" || variant === "large-stacked") return "arch";
   return "double-rule";
 }
@@ -535,16 +602,823 @@ function emptySlotChrome(
   return [{ kind: "rect", box, fill: rgba(tokens.base, 0.35) }, ...slotEdges(box, tokens)];
 }
 
+function v3TrackTokens(track: PosterTrackV3 | null) {
+  return entryTokens({
+    ...emptyNeutralEntry(),
+    genre: track?.genre ?? null,
+    mood: track?.mood ?? null,
+  });
+}
+
+function v3StageTracks(stage: PosterStageV3): PosterTrackV3[] {
+  return stage.encounters.flatMap((encounter) => encounter.tracks);
+}
+
+function v3StageHasKnownYear(stage: PosterStageV3): boolean {
+  return v3StageTracks(stage).some((track) => track.releaseYear !== null);
+}
+
+function v3AgeLabel(age: PosterStageV3["encounters"][number]["age"]): string | null {
+  if (age.kind === "exact") return `Age ${age.value}`;
+  if (age.kind === "range") return `Ages ${age.from}–${age.to}`;
+  return null;
+}
+
+/** V3 draw plan: every stage, every encounter and every track gets a command. */
+export function buildPosterDrawPlanV3(
+  layout: PosterLayout,
+  model: LifePosterModelV3,
+  assets: PosterAssets,
+  options: PosterDrawOptions = {},
+): PosterDrawPlan {
+  const canvas: LayoutBox = { x: 0, y: 0, w: layout.canvas.width, h: layout.canvas.height };
+  const firstTrack = model.stages.flatMap(v3StageTracks)[0] ?? null;
+  const globalTokens = v3TrackTokens(firstTrack);
+  const frame = buildPosterFrameText(model);
+  const measureFor = (font: FontToken): BoundMeasure | undefined => {
+    const measure = options.measureText;
+    if (!measure) return undefined;
+    return (text: string) => measure(text, font, fontPxFor(font));
+  };
+
+  const commands: DrawCommand[] = [{ kind: "rect", box: canvas, fill: globalTokens.base }];
+  if (options.textures) {
+    commands.push({
+      kind: "texture",
+      box: canvas,
+      token: "paper",
+      seed: textureSeed(model.id, "paper"),
+      opacity: POSTER_TEXTURE_OPACITY.paper,
+    });
+  }
+
+  for (let stageIndex = 0; stageIndex < model.stages.length; stageIndex++) {
+    const stage = model.stages[stageIndex];
+    const regions = layout.regions.filter((region) => region.stageIndex === stageIndex);
+    const tokens = v3TrackTokens(v3StageTracks(stage)[0] ?? null);
+    const panel = regions.find((region) => region.role === "stage-panel");
+    if (panel) {
+      commands.push({ kind: "rect", box: panel.box, fill: tokens.base });
+      const asset =
+        v3StageHasKnownYear(stage) && assets.backdropForStage
+          ? assets.backdropForStage(stage)
+          : null;
+      if (asset) {
+        commands.push({
+          kind: "image",
+          src: asset.src,
+          box: panel.box,
+          fit: "cover",
+          focal: asset.focal ?? { x: 0.5, y: 0.5 },
+        });
+      }
+    }
+
+    for (const region of regions) {
+      if (region.role === "stage-panel") continue;
+      if (region.role === "stage-title") {
+        commands.push(
+          ...scrimAndText(
+            region,
+            textLines(region, stage.stageTitle, measureFor("label")),
+            tokens,
+            "label",
+            "left",
+            tokens.accent,
+            canvas,
+          ),
+        );
+        continue;
+      }
+      if (region.role === "stage-lore") {
+        if (stage.loreLine) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, stage.loreLine, measureFor("lore")),
+              tokens,
+              "lore",
+              "left",
+              tokens.sub,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+
+      const encounter =
+        region.encounterIndex === undefined ? undefined : stage.encounters[region.encounterIndex];
+      if (!encounter) continue;
+      if (region.role === "encounter-age") {
+        const label = v3AgeLabel(encounter.age);
+        if (label) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, label, measureFor("label")),
+              tokens,
+              "label",
+              "left",
+              tokens.accent,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "encounter-story") {
+        if (encounter.story) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, encounter.story, measureFor("lore")),
+              tokens,
+              "lore",
+              "left",
+              tokens.text,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "encounter-emotion") {
+        if (encounter.emotion) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, encounter.emotion, measureFor("lore")),
+              tokens,
+              "lore",
+              "left",
+              tokens.sub,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+
+      const track =
+        region.trackIndex === undefined ? undefined : encounter.tracks[region.trackIndex];
+      if (!track) continue;
+      if (region.role === "track-artwork") {
+        if (track.artworkUrl) {
+          commands.push({
+            kind: "image",
+            src: track.artworkUrl,
+            box: region.box,
+            fit: "cover",
+            focal: { x: 0.5, y: 0.5 },
+          });
+        }
+        continue;
+      }
+      if (region.role === "track-title") {
+        if (track.title) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, track.title, measureFor("title")),
+              tokens,
+              "title",
+              "left",
+              tokens.text,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "track-artist") {
+        if (track.artist) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, track.artist, measureFor("body")),
+              tokens,
+              "body",
+              "left",
+              tokens.sub,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "track-year") {
+        if (track.releaseYear !== null) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, String(track.releaseYear), measureFor("label")),
+              tokens,
+              "label",
+              "left",
+              tokens.sub,
+              canvas,
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "track-period") {
+        if (track.period) {
+          commands.push(
+            ...scrimAndText(
+              region,
+              textLines(region, track.period, measureFor("label")),
+              tokens,
+              "label",
+              "left",
+              tokens.sub,
+              canvas,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  if (options.textures) {
+    commands.push({
+      kind: "texture",
+      box: canvas,
+      token: "vignette",
+      seed: textureSeed(model.id, "vignette"),
+      opacity: POSTER_TEXTURE_OPACITY.vignette,
+    });
+  }
+  if (options.frame) {
+    const box = frameBoxFor(layout.safeArea);
+    commands.push({
+      kind: "frame",
+      box,
+      style: frameStyleFor(layout.variant),
+      colour: globalTokens.accent,
+      width: POSTER_FRAME_WIDTH,
+      inset: POSTER_FRAME_INSET,
+      radius: frameRadiusFor(box),
+    });
+  }
+  commands.push(...frameCommands(layout.regions, frame, globalTokens, canvas));
+
+  return {
+    version: POSTER_DRAW_PLAN_VERSION_V3,
+    layoutId: layout.layoutId,
+    canvas: { width: layout.canvas.width, height: layout.canvas.height },
+    commands,
+  };
+}
+
+function p5Text(
+  region: PosterRegion,
+  value: string | null | undefined,
+  tokens: { base: string; text: string; sub: string; accent: string },
+  font: FontToken,
+  colour: string,
+  size: number,
+  measure?: BoundMeasure,
+): DrawCommand[] {
+  return scrimAndText(
+    region,
+    textLines(region, value, measure),
+    tokens,
+    font,
+    "left",
+    colour,
+    { x: 0, y: 0, w: 2048, h: 3072 },
+    size,
+  );
+}
+
+function p5StageTrack(stage: PosterStageV3, region: PosterRegion): PosterTrackV3 | undefined {
+  const encounter =
+    region.encounterIndex === undefined ? undefined : stage.encounters[region.encounterIndex];
+  return region.trackIndex === undefined ? undefined : encounter?.tracks[region.trackIndex];
+}
+
+/** P5 draw plan: one cinematic life-tree composition. */
+export function buildPosterDrawPlanP5(
+  layout: PosterLayout,
+  model: LifePosterModelV3,
+  assets: PosterAssets,
+  options: PosterDrawOptions = {},
+): PosterDrawPlan {
+  const canvas: LayoutBox = { x: 0, y: 0, w: layout.canvas.width, h: layout.canvas.height };
+  const width = layout.canvas.width;
+  const height = layout.canvas.height;
+  const footer = layout.regions.find((region) => region.role === "footer");
+  const footerY = footer?.box.y ?? height - 270;
+  const allTracks = model.stages.flatMap(v3StageTracks);
+  const globalTokens = v3TrackTokens(allTracks[0] ?? null);
+  const frameTokens = {
+    base: P5_COLORS.ink,
+    text: P5_COLORS.cream,
+    sub: P5_COLORS.muted,
+    accent: P5_COLORS.gold,
+  };
+  const measureAt = (font: FontToken, size: number): BoundMeasure | undefined => {
+    const measure = options.measureText;
+    if (!measure) return undefined;
+    return (text: string) => measure(text, font, size);
+  };
+  const commands: DrawCommand[] = [
+    {
+      kind: "linearGradient",
+      box: canvas,
+      from: P5_COLORS.ink,
+      to: P5_COLORS.deep,
+      direction: "to-bottom",
+    },
+  ];
+
+  // A real backdrop is used only when the stage has a known release year.
+  const heroStage = model.stages.find(v3StageHasKnownYear);
+  const heroAsset =
+    heroStage && assets.backdropForStage ? assets.backdropForStage(heroStage) : null;
+  if (heroAsset) {
+    commands.push({
+      kind: "image",
+      src: heroAsset.src,
+      box: { x: 0, y: 0, w: width, h: Math.floor(height * 0.58) },
+      fit: "cover",
+      focal: heroAsset.focal ?? { x: 0.5, y: 0.5 },
+    });
+  }
+  commands.push({
+    kind: "linearGradient",
+    box: canvas,
+    from: "rgba(6,5,10,0.10)",
+    to: "rgba(6,5,10,0.98)",
+    direction: "to-bottom",
+  });
+  commands.push({
+    kind: "radialGradient",
+    box: canvas,
+    center: { x: width / 2, y: 680 },
+    radius: 760,
+    from: "rgba(201,164,92,0.18)",
+    to: "rgba(201,164,92,0)",
+  });
+
+  if (options.textures) {
+    commands.push({
+      kind: "texture",
+      box: canvas,
+      token: "paper",
+      seed: textureSeed(model.id, "paper"),
+      opacity: POSTER_TEXTURE_OPACITY.paper,
+    });
+  }
+
+  const core = layout.regions.find((region) => region.role === "p5-core");
+  const trunk = layout.regions.find((region) => region.role === "p5-trunk");
+  const spineX = trunk ? trunk.box.x + trunk.box.w / 2 : 200;
+  const spineTop = trunk ? trunk.box.y : 860;
+  const spineBottom = trunk ? trunk.box.y + trunk.box.h : footerY - 52;
+
+  // Trunk and roots — the "life tree" spine.
+  commands.push({
+    kind: "path",
+    segments: [
+      { kind: "move", x: spineX, y: spineBottom },
+      {
+        kind: "bezier",
+        c1x: spineX - 18,
+        c1y: spineBottom - 180,
+        c2x: spineX + 14,
+        c2y: spineTop + 180,
+        x: spineX,
+        y: spineTop,
+      },
+    ],
+    stroke: P5_COLORS.gold,
+    width: 3,
+    opacity: 0.68,
+  });
+  for (const dx of [-420, -260, -130, 130, 260, 420]) {
+    commands.push({
+      kind: "path",
+      segments: [
+        { kind: "move", x: spineX, y: spineBottom },
+        {
+          kind: "bezier",
+          c1x: spineX + dx * 0.25,
+          c1y: spineBottom + 40,
+          c2x: spineX + dx * 0.72,
+          c2y: footerY + 64,
+          x: spineX + dx,
+          y: footerY + 92,
+        },
+      ],
+      stroke: P5_COLORS.bronze,
+      width: 2,
+      opacity: 0.34,
+    });
+  }
+
+  // The central medallion feeds the left-edge trunk.
+  if (core) {
+    commands.push({
+      kind: "path",
+      segments: [
+        { kind: "move", x: core.box.x, y: core.box.y + core.box.h / 2 },
+        {
+          kind: "bezier",
+          c1x: core.box.x - 220,
+          c1y: core.box.y + core.box.h / 2,
+          c2x: spineX + 160,
+          c2y: spineTop + 40,
+          x: spineX,
+          y: spineTop,
+        },
+      ],
+      stroke: P5_COLORS.gold,
+      width: 2,
+      opacity: 0.55,
+    });
+  }
+
+  // Branches to every stage band.
+  for (let stageIndex = 0; stageIndex < model.stages.length; stageIndex++) {
+    const node = layout.regions.find(
+      (region) => region.role === "p5-node" && region.stageIndex === stageIndex,
+    );
+    if (!node) continue;
+    const endX = node.box.x;
+    const endY = node.box.y + Math.min(node.box.h / 2, 70);
+    commands.push({
+      kind: "path",
+      segments: [
+        { kind: "move", x: spineX, y: endY },
+        {
+          kind: "quadratic",
+          cx: spineX + (endX - spineX) * 0.5,
+          cy: endY - 18,
+          x: endX,
+          y: endY,
+        },
+      ],
+      stroke: P5_COLORS.gold,
+      width: 2,
+      opacity: 0.52,
+    });
+    commands.push({
+      kind: "circle",
+      cx: endX,
+      cy: endY,
+      r: 4,
+      fill: P5_COLORS.gold,
+      width: 0,
+      opacity: 0.9,
+    });
+  }
+
+  // Central medallion — real artwork when available, otherwise a gold tree glyph.
+  if (core) {
+    const cx = core.box.x + core.box.w / 2;
+    const cy = core.box.y + core.box.h / 2;
+    const r = core.box.w / 2;
+    commands.push({
+      kind: "circle",
+      cx,
+      cy,
+      r: r + 8,
+      fill: "rgba(6,5,10,0.72)",
+      stroke: P5_COLORS.gold,
+      width: 3,
+      opacity: 0.95,
+    });
+    commands.push({
+      kind: "circle",
+      cx,
+      cy,
+      r: r - 4,
+      stroke: globalTokens.accent,
+      width: 1,
+      opacity: 0.7,
+    });
+    const coreTrack = allTracks.find((track) => Boolean(track.artworkUrl));
+    if (coreTrack?.artworkUrl) {
+      commands.push({
+        kind: "image",
+        src: coreTrack.artworkUrl,
+        box: {
+          x: core.box.x + 18,
+          y: core.box.y + 18,
+          w: core.box.w - 36,
+          h: core.box.h - 36,
+        },
+        fit: "cover",
+        focal: { x: 0.5, y: 0.5 },
+        shape: "circle",
+      });
+    } else {
+      commands.push({
+        kind: "path",
+        segments: [
+          { kind: "move", x: cx, y: cy + 92 },
+          { kind: "line", x: cx, y: cy - 58 },
+          { kind: "move", x: cx, y: cy - 12 },
+          { kind: "quadratic", cx: cx - 46, cy: cy - 46, x: cx - 84, y: cy - 82 },
+          { kind: "move", x: cx, y: cy + 12 },
+          { kind: "quadratic", cx: cx + 48, cy: cy - 22, x: cx + 88, y: cy - 62 },
+        ],
+        stroke: P5_COLORS.gold,
+        width: 3,
+        opacity: 0.82,
+      });
+      commands.push({
+        kind: "circle",
+        cx,
+        cy: cy - 58,
+        r: 5,
+        fill: P5_COLORS.gold,
+        width: 0,
+      });
+    }
+  }
+
+  // Editorial stage blocks.
+  for (let stageIndex = 0; stageIndex < model.stages.length; stageIndex++) {
+    const stage = model.stages[stageIndex];
+    const regions = layout.regions.filter((region) => region.stageIndex === stageIndex);
+    const tokens = v3TrackTokens(v3StageTracks(stage)[0] ?? null);
+    const node = regions.find((region) => region.role === "p5-node");
+    const title = regions.find((region) => region.role === "p5-stage-title");
+    if (node) {
+      commands.push({
+        kind: "line",
+        box: { x: node.box.x, y: node.box.y + 1, w: node.box.w, h: 2 },
+        colour: P5_COLORS.bronze,
+        width: 2,
+      });
+      commands.push({
+        kind: "line",
+        box: { x: node.box.x, y: node.box.y + 3, w: Math.min(96, node.box.w), h: 3 },
+        colour: tokens.accent,
+        width: 3,
+      });
+    }
+    if (title) {
+      commands.push(
+        ...p5Text(
+          title,
+          stage.stageTitle,
+          tokens,
+          "label",
+          P5_COLORS.gold,
+          28,
+          measureAt("label", 28),
+        ),
+      );
+    }
+
+    for (const region of regions) {
+      if (region.role === "p5-node" || region.role === "p5-stage-title") continue;
+      if (region.role === "p5-artwork") {
+        const track = p5StageTrack(stage, region);
+        if (!track) continue;
+        const cx = region.box.x + region.box.w / 2;
+        const cy = region.box.y + region.box.h / 2;
+        const r = Math.min(region.box.w, region.box.h) / 2;
+        commands.push({
+          kind: "circle",
+          cx,
+          cy,
+          r,
+          fill: "rgba(6,5,10,0.75)",
+          stroke: P5_COLORS.gold,
+          width: 2,
+        });
+        commands.push({
+          kind: "circle",
+          cx,
+          cy,
+          r: r + 3,
+          stroke: tokens.accent,
+          width: 1,
+          opacity: 0.62,
+        });
+        if (track.artworkUrl) {
+          commands.push({
+            kind: "image",
+            src: track.artworkUrl,
+            box: {
+              x: region.box.x + 3,
+              y: region.box.y + 3,
+              w: Math.max(1, region.box.w - 6),
+              h: Math.max(1, region.box.h - 6),
+            },
+            fit: "cover",
+            focal: { x: 0.5, y: 0.5 },
+            shape: "circle",
+          });
+        }
+        continue;
+      }
+      if (region.role === "p5-lore-label") {
+        commands.push(
+          ...p5Text(
+            region,
+            "AI LORE",
+            tokens,
+            "label",
+            P5_COLORS.bronze,
+            14,
+            measureAt("label", 14),
+          ),
+        );
+        continue;
+      }
+      if (region.role === "p5-lore") {
+        if (stage.loreLine) {
+          commands.push(
+            ...p5Text(
+              region,
+              stage.loreLine,
+              tokens,
+              "lore",
+              P5_COLORS.muted,
+              16,
+              measureAt("lore", 16),
+            ),
+          );
+        }
+        continue;
+      }
+
+      const encounter =
+        region.encounterIndex === undefined ? undefined : stage.encounters[region.encounterIndex];
+      if (!encounter) continue;
+      if (region.role === "p5-age") {
+        const label = v3AgeLabel(encounter.age);
+        if (label) {
+          commands.push(
+            ...p5Text(region, label, tokens, "label", P5_COLORS.bronze, 17, measureAt("label", 17)),
+          );
+        }
+        continue;
+      }
+      if (region.role === "p5-story") {
+        if (encounter.story) {
+          commands.push(
+            ...p5Text(
+              region,
+              encounter.story,
+              tokens,
+              "lore",
+              P5_COLORS.cream,
+              18,
+              measureAt("lore", 18),
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "p5-emotion") {
+        if (encounter.emotion) {
+          commands.push(
+            ...p5Text(
+              region,
+              encounter.emotion,
+              tokens,
+              "lore",
+              P5_COLORS.muted,
+              16,
+              measureAt("lore", 16),
+            ),
+          );
+        }
+        continue;
+      }
+
+      const track = p5StageTrack(stage, region);
+      if (!track) continue;
+      if (region.role === "p5-track-title") {
+        if (track.title) {
+          commands.push(
+            ...p5Text(
+              region,
+              track.title,
+              tokens,
+              "title",
+              P5_COLORS.cream,
+              22,
+              measureAt("title", 22),
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "p5-track-artist") {
+        if (track.artist) {
+          commands.push(
+            ...p5Text(
+              region,
+              track.artist,
+              tokens,
+              "body",
+              P5_COLORS.muted,
+              16,
+              measureAt("body", 16),
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "p5-track-year") {
+        if (track.releaseYear !== null) {
+          commands.push(
+            ...p5Text(
+              region,
+              String(track.releaseYear),
+              tokens,
+              "label",
+              P5_COLORS.bronze,
+              14,
+              measureAt("label", 14),
+            ),
+          );
+        }
+        continue;
+      }
+      if (region.role === "p5-track-period") {
+        if (track.period) {
+          commands.push(
+            ...p5Text(
+              region,
+              track.period,
+              tokens,
+              "label",
+              P5_COLORS.muted,
+              14,
+              measureAt("label", 14),
+            ),
+          );
+          commands.push({
+            kind: "line",
+            box: {
+              x: region.box.x,
+              y: region.box.y + region.box.h - 2,
+              w: Math.min(72, region.box.w),
+              h: 2,
+            },
+            colour: tokens.accent,
+            width: 2,
+          });
+        }
+      }
+    }
+  }
+
+  if (options.textures) {
+    commands.push({
+      kind: "texture",
+      box: canvas,
+      token: "vignette",
+      seed: textureSeed(model.id, "vignette"),
+      opacity: POSTER_TEXTURE_OPACITY.vignette,
+    });
+  }
+  if (options.frame) {
+    const box = frameBoxFor(layout.safeArea);
+    commands.push({
+      kind: "frame",
+      box,
+      style: frameStyleFor(layout.variant),
+      colour: P5_COLORS.gold,
+      width: POSTER_FRAME_WIDTH,
+      inset: POSTER_FRAME_INSET,
+      radius: frameRadiusFor(box),
+    });
+  }
+  commands.push(...frameCommands(layout.regions, buildPosterFrameText(model), frameTokens, canvas));
+
+  return {
+    version: POSTER_DRAW_PLAN_VERSION_P5,
+    layoutId: layout.layoutId,
+    canvas: { width: layout.canvas.width, height: layout.canvas.height },
+    commands,
+  };
+}
+
 /**
  * Build the deterministic draw plan. Geometry comes from `layout`; text from the
  * model; backdrops from the injected `assets`. Never reads `userNote`.
  */
 export function buildPosterDrawPlan(
   layout: PosterLayout,
-  model: LifePosterModel | ProviderSafeLifePosterModel,
+  model: LifePosterModel | ProviderSafeLifePosterModel | LifePosterModelV3,
   assets: PosterAssets,
   options: PosterDrawOptions = {},
 ): PosterDrawPlan {
+  if (isPosterModelV3(model)) {
+    if (layout.variant === "p5-main") return buildPosterDrawPlanP5(layout, model, assets, options);
+    return buildPosterDrawPlanV3(layout, model, assets, options);
+  }
   const canvas: LayoutBox = { x: 0, y: 0, w: layout.canvas.width, h: layout.canvas.height };
   const entries = model.entries as PosterEntry[];
   const globalTokens = frameTokens(entries);

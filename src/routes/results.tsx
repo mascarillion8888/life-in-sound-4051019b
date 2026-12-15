@@ -502,11 +502,12 @@ function ResultsPage() {
     return hero ? { ...profile.poster, hero } : profile.poster;
   }, [profile, grounded, localeForPoster]);
 
-  // Always-available clean restart: wipes the journey (local + remote), the
-  // Life Feed and every cached artifact, then lands on Question 1 of 8.
-  const startOver = () => {
+  // Always-available clean restart: wipes the journey (local + remote), then
+  // lands on Question 1 of 8. The Life Feed is cross-journey history and
+  // deliberately survives the reset.
+  const startOver = async () => {
     const userId = session.status === "anonymous" && session.user ? session.user.id : null;
-    void resetJourneySession(userId);
+    await resetJourneySession(userId);
     void navigate({ to: "/journey", search: { fresh: undefined } });
   };
 

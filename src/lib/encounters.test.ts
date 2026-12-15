@@ -3,11 +3,16 @@ import { describe, expect, it } from "vitest";
 import { isValidSong } from "./journey-storage";
 import { PROVIDERS, type Song } from "./song/types";
 import {
+  bootstrapEncountersFromSongs,
   isValidEncounterAge,
   isValidTrackRef,
+  mergeEncounterState,
   normalizeEncounterAge,
   normalizeEncounters,
   normalizeTrackRef,
+  planEncountersWrite,
+  reconcileSongsMirror,
+  reconcileStageTracks,
   resolveEncounters,
   synthesizeEncountersFromSongs,
   trackRefFromSong,
@@ -650,5 +655,725 @@ describe("resolveEncounters", () => {
       present: false,
       clearAll: false,
     });
+  });
+});
+
+const stageSongs = (count = 8): Record<number, Song> => {
+  const map: Record<number, Song> = {};
+  for (let id = 1; id <= count; id++) {
+    map[id] = song({ providerId: `stage-${id}`, title: `Song ${id}` });
+  }
+  return map;
+};
+
+const diagnosticCodes = (plan: { diagnostics: { code: string }[] }): string[] =>
+  plan.diagnostics.map((diagnostic) => diagnostic.code);
+
+const richStage = (): MusicEncounter[] => [
+  {
+    id: "rich-1",
+    stageQuestionId: 3,
+    age: { kind: "exact", value: 15 },
+    story: "A memory",
+    emotion: "joy",
+    tracks: [track({ providerId: "old-a", title: "Old A" })],
+  },
+];
+
+const multiTrackStage = (): MusicEncounter[] => [
+  {
+    ...encounter({ id: "multi", stageQuestionId: 3 }),
+    tracks: [track({ providerId: "a", title: "A" }), track({ providerId: "b", title: "B" })],
+  },
+];
+
+describe("bootstrapEncountersFromSongs (7.4)", () => {
+  it("builds exactly eight canonical stages with one track each", () => {
+    const result = bootstrapEncountersFromSongs(stageSongs(8));
+    expect(result).toBeDefined();
+    expect(Object.keys(result!)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const list = result![id];
+      expect(list).toHaveLength(1);
+      expect(list[0].id).toBe(`stage-${id}-0`);
+      expect(list[0].stageQuestionId).toBe(id);
+      expect(list[0].age).toEqual({ kind: "unknown" });
+      expect(list[0].tracks).toHaveLength(1);
+      expect(list[0].tracks[0].providerId).toBe(`stage-${id}`);
+      expect(list[0].tracks[0].title).toBe(`Song ${id}`);
+      expect(list[0].story).toBeUndefined();
+      expect(list[0].emotion).toBeUndefined();
+    }
+  });
+
+  it("rejects fewer than eight stages", () => {
+    expect(bootstrapEncountersFromSongs(stageSongs(7))).toBeUndefined();
+  });
+
+  it("rejects eight keys when one key is not canonical", () => {
+    const songs = stageSongs(7);
+    songs[9] = song({ providerId: "stage-9" });
+    expect(Object.keys(songs)).toHaveLength(8);
+    expect(bootstrapEncountersFromSongs(songs)).toBeUndefined();
+  });
+
+  it("rejects a zero-padded non-canonical key", () => {
+    const songs = stageSongs(7) as Record<string, Song>;
+    songs["08"] = song({ providerId: "stage-08" });
+    expect(Object.keys(songs)).toHaveLength(8);
+    expect(bootstrapEncountersFromSongs(songs)).toBeUndefined();
+  });
+
+  it("rejects a missing canonical stage even with eight keys", () => {
+    const songs = stageSongs(8);
+    delete songs[4];
+    songs[9] = song({ providerId: "stage-9" });
+    expect(Object.keys(songs)).toHaveLength(8);
+    expect(bootstrapEncountersFromSongs(songs)).toBeUndefined();
+  });
+
+  it("rejects an invalid song shape", () => {
+    const songs = stageSongs(8);
+    songs[3] = song({ title: "" });
+    expect(bootstrapEncountersFromSongs(songs)).toBeUndefined();
+  });
+
+  it("rejects a song whose artist is not a string", () => {
+    const songs = stageSongs(8);
+    songs[3] = song({ artist: 7 as unknown as string });
+    expect(bootstrapEncountersFromSongs(songs)).toBeUndefined();
+    expect(isValidSong(songs[3])).toBe(false);
+  });
+
+  it("rejects a provider outside the allowlist", () => {
+    const songs = stageSongs(8);
+    songs[3] = song({ provider: "unknown" as Song["provider"] });
+    expect(bootstrapEncountersFromSongs(songs)).toBeUndefined();
+  });
+
+  it("rejects null, undefined and empty maps", () => {
+    expect(bootstrapEncountersFromSongs(null)).toBeUndefined();
+    expect(bootstrapEncountersFromSongs(undefined)).toBeUndefined();
+    expect(bootstrapEncountersFromSongs({})).toBeUndefined();
+  });
+});
+
+describe("reconcileStageTracks (7.4)", () => {
+  it("replaces the matching track and preserves rich fields", () => {
+    const plan = reconcileStageTracks(
+      richStage(),
+      song({ providerId: "old-a" }),
+      song({ providerId: "new-a", title: "New A" }),
+      3,
+    );
+    expect(plan.diagnostics).toEqual([]);
+    expect(plan.encounters).toHaveLength(1);
+    expect(plan.encounters[0].id).toBe("rich-1");
+    expect(plan.encounters[0].age).toEqual({ kind: "exact", value: 15 });
+    expect(plan.encounters[0].story).toBe("A memory");
+    expect(plan.encounters[0].emotion).toBe("joy");
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["new-a"]);
+  });
+
+  it("replaces a single track when the previous song is unknown", () => {
+    const plan = reconcileStageTracks(richStage(), undefined, song({ providerId: "new-a" }), 3);
+    expect(plan.encounters[0].tracks[0].providerId).toBe("new-a");
+    expect(plan.encounters[0].story).toBe("A memory");
+    expect(diagnosticCodes(plan)).toContain("previous-song-missing");
+  });
+
+  it("appends when previousSong is missing and the new track is absent", () => {
+    const plan = reconcileStageTracks(multiTrackStage(), undefined, song({ providerId: "c" }), 3);
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["a", "b", "c"]);
+    expect(diagnosticCodes(plan)).toEqual(
+      expect.arrayContaining([
+        "previous-song-missing",
+        "mirror-track-appended",
+        "mirror-representative-ambiguous",
+      ]),
+    );
+  });
+
+  it("does not duplicate an already-present track", () => {
+    const plan = reconcileStageTracks(multiTrackStage(), undefined, song({ providerId: "a" }), 3);
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+    expect(diagnosticCodes(plan)).not.toContain("mirror-track-appended");
+    expect(diagnosticCodes(plan)).toContain("mirror-representative-ambiguous");
+  });
+
+  it("does not duplicate when the next track already exists and previous is known", () => {
+    const plan = reconcileStageTracks(
+      multiTrackStage(),
+      song({ providerId: "a" }),
+      song({ providerId: "b" }),
+      3,
+    );
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+    expect(diagnosticCodes(plan)).toContain("mirror-representative-ambiguous");
+    expect(diagnosticCodes(plan)).not.toContain("mirror-track-appended");
+  });
+
+  it("appends when the previous identity is not found", () => {
+    const plan = reconcileStageTracks(
+      multiTrackStage(),
+      song({ providerId: "missing" }),
+      song({ providerId: "c" }),
+      3,
+    );
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["a", "b", "c"]);
+    expect(diagnosticCodes(plan)).toEqual(
+      expect.arrayContaining([
+        "previous-track-not-found",
+        "mirror-track-appended",
+        "mirror-representative-ambiguous",
+      ]),
+    );
+  });
+
+  it("returns invalid-next-song and preserves data for an invalid song", () => {
+    const plan = reconcileStageTracks(multiTrackStage(), undefined, song({ title: "" }), 3);
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+    expect(diagnosticCodes(plan)).toEqual(["invalid-next-song"]);
+  });
+
+  it("never deletes another encounter", () => {
+    const stage = [
+      { ...encounter({ id: "e1", stageQuestionId: 3 }), tracks: [track({ providerId: "a" })] },
+      { ...encounter({ id: "e2", stageQuestionId: 3 }), tracks: [track({ providerId: "b" })] },
+    ];
+    const plan = reconcileStageTracks(stage, undefined, song({ providerId: "c" }), 3);
+    expect(plan.encounters).toHaveLength(2);
+    expect(plan.encounters[0].tracks.map((item) => item.providerId)).toEqual(["a", "c"]);
+    expect(plan.encounters[1].tracks.map((item) => item.providerId)).toEqual(["b"]);
+  });
+});
+
+describe("planEncountersWrite (7.4)", () => {
+  it("never bootstraps a partial new/legacy journey", () => {
+    const plan = planEncountersWrite(undefined, {}, stageSongs(4));
+    expect(plan.encounters).toBeUndefined();
+    expect(diagnosticCodes(plan)).toEqual(["bootstrap-incomplete"]);
+  });
+
+  it("returns no diagnostics for an empty new journey", () => {
+    expect(planEncountersWrite(undefined, {}, {})).toEqual({
+      encounters: undefined,
+      diagnostics: [],
+    });
+  });
+
+  it("bootstraps at eight valid songs", () => {
+    const plan = planEncountersWrite(undefined, {}, stageSongs(8));
+    expect(plan.encounters).toBeDefined();
+    expect(Object.keys(plan.encounters!)).toHaveLength(8);
+  });
+
+  it("preserves an existing map during a partial journey", () => {
+    const existing = bootstrapEncountersFromSongs(stageSongs(8))!;
+    const plan = planEncountersWrite(existing, stageSongs(8), stageSongs(8));
+    expect(plan.encounters).toEqual(existing);
+    expect(plan.diagnostics).toEqual([]);
+  });
+
+  it("fills a missing canonical stage from a valid song without deleting keys", () => {
+    const existing = bootstrapEncountersFromSongs(stageSongs(8))!;
+    const partial = { 1: existing[1] };
+    const plan = planEncountersWrite(partial, {}, stageSongs(8));
+    expect(Object.keys(plan.encounters!)).toHaveLength(8);
+    expect(plan.encounters![1]).toEqual(existing[1]);
+    expect(plan.encounters![2]).toBeDefined();
+  });
+
+  it("preserves {} when songs did not change", () => {
+    const plan = planEncountersWrite({}, stageSongs(8), stageSongs(8));
+    expect(plan.encounters).toEqual({});
+  });
+
+  it("reopens only the changed stage after {}", () => {
+    const previous = stageSongs(8);
+    const next = { ...previous, 3: song({ providerId: "new-3", title: "New 3" }) };
+    const plan = planEncountersWrite({}, previous, next);
+    expect(Object.keys(plan.encounters!)).toEqual(["3"]);
+    expect(plan.encounters![3][0].tracks[0].providerId).toBe("new-3");
+  });
+
+  it("preserves a stage-level [] when unchanged and reopens it on change", () => {
+    const previous = stageSongs(8);
+    const unchanged = planEncountersWrite({ 3: [] }, previous, previous);
+    expect(unchanged.encounters![3]).toEqual([]);
+    expect(unchanged.encounters![1]).toBeDefined();
+
+    const next = { ...previous, 3: song({ providerId: "new-3" }) };
+    const changed = planEncountersWrite({ 3: [] }, previous, next);
+    expect(changed.encounters![3][0].tracks[0].providerId).toBe("new-3");
+  });
+
+  it("preserves rich fields when the song did not change", () => {
+    const existing = { 3: richStage() };
+    const plan = planEncountersWrite(existing, stageSongs(8), stageSongs(8));
+    expect(plan.encounters![3]).toEqual(richStage());
+  });
+
+  it("reconciles only the changed stage", () => {
+    const existing = bootstrapEncountersFromSongs(stageSongs(8))!;
+    const previous = stageSongs(8);
+    const next = { ...previous, 3: song({ providerId: "new-3" }) };
+    const plan = planEncountersWrite(existing, previous, next);
+    expect(plan.encounters![3][0].tracks[0].providerId).toBe("new-3");
+    for (const id of [1, 2, 4, 5, 6, 7, 8]) {
+      expect(plan.encounters![id]).toEqual(existing[id]);
+    }
+  });
+
+  it("does not delete stages missing from songs", () => {
+    const existing = bootstrapEncountersFromSongs(stageSongs(8))!;
+    const plan = planEncountersWrite(existing, {}, stageSongs(2));
+    expect(Object.keys(plan.encounters!)).toHaveLength(8);
+    expect(plan.encounters![3]).toEqual(existing[3]);
+  });
+
+  it("preserves an existing stage when the incoming song is invalid", () => {
+    const existing = bootstrapEncountersFromSongs(stageSongs(8))!;
+    const previous = stageSongs(8);
+    const next = { ...previous, 3: song({ providerId: "bad-3", title: "" }) };
+    const plan = planEncountersWrite(existing, previous, next);
+    expect(plan.encounters![3]).toEqual(existing[3]);
+    expect(diagnosticCodes(plan)).toContain("invalid-next-song");
+  });
+
+  it("appends a new song when previousSongs is missing for a multi-track stage", () => {
+    const existing = { 3: multiTrackStage() };
+    const plan = planEncountersWrite(existing, {}, { 3: song({ providerId: "c" }) });
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "b", "c"]);
+    expect(diagnosticCodes(plan)).toEqual(
+      expect.arrayContaining([
+        "previous-song-missing",
+        "mirror-track-appended",
+        "mirror-representative-ambiguous",
+      ]),
+    );
+  });
+
+  it("does not append when previousSongs is missing but the stage already has the song", () => {
+    const existing = { 3: multiTrackStage() };
+    const plan = planEncountersWrite(existing, {}, { 3: song({ providerId: "a" }) });
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+    expect(diagnosticCodes(plan)).not.toContain("mirror-track-appended");
+  });
+
+  it("is idempotent for the same state (StrictMode)", () => {
+    const existing = bootstrapEncountersFromSongs(stageSongs(8))!;
+    const first = planEncountersWrite(existing, stageSongs(8), stageSongs(8));
+    const second = planEncountersWrite(first.encounters, stageSongs(8), stageSongs(8));
+    expect(second.encounters).toEqual(first.encounters);
+    expect(second.diagnostics).toEqual([]);
+  });
+});
+
+describe("reconcileSongsMirror (7.5)", () => {
+  it("backfills a legacy songs-only record for present stages only", () => {
+    const songs = stageSongs(3);
+    const plan = reconcileSongsMirror(songs, undefined, { backfillLegacy: true });
+    expect(Object.keys(plan.encounters!).map(Number)).toEqual([1, 2, 3]);
+    for (const id of [1, 2, 3]) {
+      expect(plan.encounters![id][0].id).toBe(`legacy-${id}`);
+      expect(plan.encounters![id][0].tracks[0].providerId).toBe(`stage-${id}`);
+    }
+    expect(plan.encounters![4]).toBeUndefined();
+    expect(plan.songs).toBe(songs);
+  });
+
+  it("does not backfill without the legacy flag or without songs", () => {
+    expect(reconcileSongsMirror(stageSongs(3), undefined).encounters).toBeUndefined();
+    expect(
+      reconcileSongsMirror({}, undefined, { backfillLegacy: true }).encounters,
+    ).toBeUndefined();
+  });
+
+  it("is idempotent: a second backfill adds no encounter or track", () => {
+    const first = reconcileSongsMirror(stageSongs(8), undefined, { backfillLegacy: true });
+    const second = reconcileSongsMirror(first.songs, first.encounters, {
+      backfillLegacy: true,
+    });
+    expect(second.encounters).toEqual(first.encounters);
+    expect(second.diagnostics).toEqual([]);
+    const tracks = Object.values(second.encounters!).flatMap((list) =>
+      list.flatMap((encounter) => encounter.tracks),
+    );
+    expect(tracks).toHaveLength(8);
+  });
+
+  it("treats the songs[qid] identity as the mirror representative in a multi-track stage", () => {
+    const songs = { 3: song({ providerId: "b" }) };
+    const encounters = { 3: multiTrackStage() };
+    const plan = reconcileSongsMirror(songs, encounters);
+    expect(plan.encounters![3][0].tracks.map((track) => track.providerId)).toEqual(["a", "b"]);
+    expect(plan.diagnostics).toEqual([]);
+  });
+
+  it("refreshes the mirror track from the full Song without deleting other tracks", () => {
+    const songs = {
+      3: song({ providerId: "a", title: "New A", album: "New Album", period: "teen" }),
+    };
+    const encounters = {
+      3: [
+        {
+          ...encounter({
+            id: "e",
+            stageQuestionId: 3,
+            age: { kind: "exact", value: 12 },
+            story: "Story",
+            emotion: "Joy",
+          }),
+          tracks: [track({ providerId: "a", title: "Old A" }), track({ providerId: "b" })],
+        },
+      ],
+    };
+    const plan = reconcileSongsMirror(songs, encounters);
+    const tracks = plan.encounters![3][0].tracks;
+    expect(tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+    expect(tracks[0].title).toBe("New A");
+    expect(tracks[0].album).toBe("New Album");
+    expect(tracks[0].period).toBe("teen");
+    expect(plan.encounters![3][0].age).toEqual({ kind: "exact", value: 12 });
+    expect(plan.encounters![3][0].story).toBe("Story");
+    expect(plan.encounters![3][0].emotion).toBe("Joy");
+  });
+
+  it("appends a missing mirror identity losslessly", () => {
+    const songs = { 3: song({ providerId: "c", title: "New C" }) };
+    const encounters = { 3: multiTrackStage() };
+    const plan = reconcileSongsMirror(songs, encounters);
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "b", "c"]);
+    expect(diagnosticCodes(plan)).toEqual(
+      expect.arrayContaining(["mirror-track-appended", "mirror-representative-ambiguous"]),
+    );
+  });
+
+  it("appends instead of replacing a single existing track", () => {
+    const songs = { 3: song({ providerId: "c" }) };
+    const encounters = {
+      3: [
+        {
+          ...encounter({ id: "e", stageQuestionId: 3 }),
+          tracks: [track({ providerId: "a" })],
+        },
+      ],
+    };
+    const plan = reconcileSongsMirror(songs, encounters);
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "c"]);
+  });
+
+  it("does not invent a mirror song when songs[qid] is absent", () => {
+    const encounters = { 3: multiTrackStage() };
+    const plan = reconcileSongsMirror({}, encounters);
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+    expect(plan.songs).toEqual({});
+  });
+
+  it("does not invent encounters for missing stages", () => {
+    const songs = { 1: song({ providerId: "one" }), 3: song({ providerId: "three" }) };
+    const encounters = {
+      1: [
+        {
+          ...encounter({ id: "e1", stageQuestionId: 1 }),
+          tracks: [track({ providerId: "one" })],
+        },
+      ],
+    };
+    const plan = reconcileSongsMirror(songs, encounters);
+    expect(Object.keys(plan.encounters!)).toEqual(["1"]);
+    expect(plan.encounters![3]).toBeUndefined();
+  });
+
+  it("preserves {} as an explicit clear and empties the mirror", () => {
+    const songs = { 1: song(), 2: song({ providerId: "2" }) };
+    const plan = reconcileSongsMirror(songs, {}, { backfillLegacy: true });
+    expect(plan.encounters).toEqual({});
+    expect(plan.songs).toEqual({});
+  });
+
+  it("preserves {qid: []} and clears only that mirror song", () => {
+    const songs = { 1: song(), 2: song({ providerId: "2" }) };
+    const plan = reconcileSongsMirror(songs, { 1: [] });
+    expect(plan.encounters).toEqual({ 1: [] });
+    expect(plan.songs).toEqual({ 2: songs[2] });
+    expect(plan.songs[1]).toBeUndefined();
+  });
+
+  it("keeps the full Song object and never reconstructs it from TrackRef", () => {
+    const full = song({
+      providerId: "full",
+      previewUrl: "https://preview",
+      verified: true,
+      period: "adulthood",
+      mood: "Nostalgic",
+    });
+    const plan = reconcileSongsMirror({ 1: full }, { 1: [encounter()] });
+    expect(plan.songs[1]).toBe(full);
+    expect(plan.songs[1].previewUrl).toBe("https://preview");
+  });
+
+  it("leaves a known previous stage to the 7.4 write planner", () => {
+    const previous = { 3: song({ providerId: "a" }) };
+    const songs = { 3: song({ providerId: "c" }) };
+    const encounters = { 3: multiTrackStage() };
+    const pre = reconcileSongsMirror(songs, encounters, { previousSongs: previous });
+    expect(pre.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "b"]);
+
+    const plan = planEncountersWrite(pre.encounters, previous, songs);
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["c", "b"]);
+  });
+
+  it("appends when the known previous identity is absent from the stage", () => {
+    const previous = { 3: song({ providerId: "b" }) };
+    const songs = { 3: song({ providerId: "c" }) };
+    const encounters = {
+      3: [
+        {
+          ...encounter({ id: "e", stageQuestionId: 3 }),
+          tracks: [track({ providerId: "a" })],
+        },
+      ],
+    };
+    const pre = reconcileSongsMirror(songs, encounters, { previousSongs: previous });
+    expect(pre.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "c"]);
+
+    const plan = planEncountersWrite(pre.encounters, previous, songs);
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "c"]);
+  });
+
+  it("appends before the planner when no previous identity is known", () => {
+    const previous = {};
+    const songs = { 3: song({ providerId: "c" }) };
+    const encounters = {
+      3: [
+        {
+          ...encounter({ id: "e", stageQuestionId: 3 }),
+          tracks: [track({ providerId: "a" })],
+        },
+      ],
+    };
+    const pre = reconcileSongsMirror(songs, encounters, { previousSongs: previous });
+    const plan = planEncountersWrite(pre.encounters, previous, songs);
+    expect(plan.encounters![3][0].tracks.map((item) => item.providerId)).toEqual(["a", "c"]);
+  });
+
+  it("is idempotent for mirror updates and appends", () => {
+    const first = reconcileSongsMirror({ 3: song({ providerId: "c" }) }, { 3: multiTrackStage() });
+    const second = reconcileSongsMirror(first.songs, first.encounters);
+    expect(second.encounters).toEqual(first.encounters);
+    expect(second.diagnostics).toEqual([]);
+  });
+});
+
+const stage = (id: number, providerId: string, over: Partial<MusicEncounter> = {}) => [
+  encounter({
+    id: `e-${id}`,
+    stageQuestionId: id,
+    tracks: [track({ providerId })],
+    ...over,
+  }),
+];
+
+const meta = (updatedAt: string, rev = 0, appliedAt = "1970-01-01T00:00:00.000Z") => ({
+  updatedAt,
+  rev,
+  appliedAt,
+});
+
+describe("mergeEncounterState — 7.6 stage-level merge", () => {
+  const now = "2026-12-06T00:00:00.000Z";
+
+  it("keeps different stages changed on opposite sides", () => {
+    const result = mergeEncounterState(
+      { encounters: { 1: stage(1, "a") }, meta: { 1: meta("2026-01-01T00:00:00.000Z") } },
+      { encounters: { 2: stage(2, "b") }, meta: { 2: meta("2026-01-02T00:00:00.000Z") } },
+      { now },
+    );
+    expect(Object.keys(result.encounters!)).toEqual(["1", "2"]);
+    expect(result.winners).toEqual({ 1: "local", 2: "remote" });
+    expect(result.conflicts).toEqual({});
+  });
+
+  it("lets the newer local stage win and keeps the remote loser snapshot", () => {
+    const localStage = stage(1, "local", { story: "local story" });
+    const remoteStage = stage(1, "remote", { story: "remote story" });
+    const result = mergeEncounterState(
+      { encounters: { 1: localStage }, meta: { 1: meta("2026-01-02T00:00:00.000Z", 1) } },
+      { encounters: { 1: remoteStage }, meta: { 1: meta("2026-01-01T00:00:00.000Z", 1) } },
+      { now },
+    );
+    expect(result.encounters![1]).toEqual(localStage);
+    expect(result.winners[1]).toBe("local");
+    expect(result.conflicts["1"]).toHaveLength(1);
+    expect(result.conflicts["1"][0]).toMatchObject({
+      loser: "remote",
+      winner: "local",
+      reason: "updatedAt",
+      encounters: remoteStage,
+    });
+  });
+
+  it("lets the newer remote stage win", () => {
+    const result = mergeEncounterState(
+      { encounters: { 1: stage(1, "local") }, meta: { 1: meta("2026-01-01T00:00:00.000Z") } },
+      { encounters: { 1: stage(1, "remote") }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { now },
+    );
+    expect(result.encounters![1][0].tracks[0].providerId).toBe("remote");
+    expect(result.winners[1]).toBe("remote");
+    expect(result.conflicts["1"][0].loser).toBe("local");
+  });
+
+  it("uses the higher stage revision when timestamps are equal", () => {
+    const result = mergeEncounterState(
+      { encounters: { 1: stage(1, "local") }, meta: { 1: meta("2026-01-01T00:00:00.000Z", 2) } },
+      { encounters: { 1: stage(1, "remote") }, meta: { 1: meta("2026-01-01T00:00:00.000Z", 3) } },
+      { now },
+    );
+    expect(result.winners[1]).toBe("remote");
+    expect(result.conflicts["1"][0].reason).toBe("revision");
+  });
+
+  it("uses canonical JSON as the deterministic final tie-break", () => {
+    const result = mergeEncounterState(
+      {
+        encounters: { 1: stage(1, "a", { story: "A" }) },
+        meta: { 1: meta("2026-01-01T00:00:00.000Z", 1) },
+      },
+      {
+        encounters: { 1: stage(1, "z", { story: "Z" }) },
+        meta: { 1: meta("2026-01-01T00:00:00.000Z", 1) },
+      },
+      { now },
+    );
+    expect(result.winners[1]).toBe("remote");
+    expect(result.conflicts["1"][0].reason).toBe("canonical-json");
+  });
+
+  it("never uses appliedAt to decide the winner", () => {
+    const result = mergeEncounterState(
+      {
+        encounters: { 1: stage(1, "a", { story: "A" }) },
+        meta: { 1: meta("2026-01-01T00:00:00.000Z", 1, "2030-01-01T00:00:00.000Z") },
+      },
+      {
+        encounters: { 1: stage(1, "z", { story: "Z" }) },
+        meta: { 1: meta("2026-01-01T00:00:00.000Z", 1, "1970-01-01T00:00:00.000Z") },
+      },
+      { now },
+    );
+    expect(result.winners[1]).toBe("remote");
+  });
+
+  it("keeps a complete losing snapshot including all tracks and fields", () => {
+    const loser = stage(1, "a", {
+      age: { kind: "exact", value: 14 },
+      story: "A full memory",
+      emotion: "bittersweet",
+      tracks: [track({ providerId: "a" }), track({ providerId: "b" })],
+    });
+    const winner = stage(1, "c");
+    const result = mergeEncounterState(
+      { encounters: { 1: loser }, meta: { 1: meta("2026-01-01T00:00:00.000Z") } },
+      { encounters: { 1: winner }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { now },
+    );
+    expect(result.encounters![1]).toEqual(winner);
+    expect(result.conflicts["1"][0].encounters).toEqual(loser);
+    expect(result.conflicts["1"][0].encounters[0].tracks).toHaveLength(2);
+    expect(result.conflicts["1"][0].meta).toEqual(meta("2026-01-01T00:00:00.000Z"));
+  });
+
+  it("lets a newer [] clear an older filled stage", () => {
+    const result = mergeEncounterState(
+      { encounters: { 1: [] }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { encounters: { 1: stage(1, "old") }, meta: { 1: meta("2026-01-01T00:00:00.000Z") } },
+      { now },
+    );
+    expect(result.encounters![1]).toEqual([]);
+    expect(result.winners[1]).toBe("local");
+    expect(result.conflicts["1"][0]).toMatchObject({ loser: "remote", reason: "updatedAt" });
+  });
+
+  it("lets a newer filled stage beat an older []", () => {
+    const restored = stage(1, "new");
+    const result = mergeEncounterState(
+      { encounters: { 1: restored }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { encounters: { 1: [] }, meta: { 1: meta("2026-01-01T00:00:00.000Z") } },
+      { now },
+    );
+    expect(result.encounters![1]).toEqual(restored);
+    expect(result.winners[1]).toBe("local");
+    expect(result.conflicts["1"][0]).toMatchObject({ loser: "remote", reason: "updatedAt" });
+  });
+
+  it("distinguishes a missing stage from an explicit []", () => {
+    const missing = mergeEncounterState(
+      { encounters: { 1: stage(1, "a") }, meta: {} },
+      { encounters: {}, meta: {} },
+      { now },
+    );
+    expect(missing.encounters).toEqual({});
+    expect(missing.conflicts["1"][0].loser).toBe("local");
+
+    const explicit = mergeEncounterState(
+      { encounters: { 1: stage(1, "a") }, meta: {} },
+      { encounters: { 1: [] }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { now },
+    );
+    expect(explicit.encounters![1]).toEqual([]);
+    expect(explicit.winners[1]).toBe("remote");
+  });
+
+  it("preserves {} as an explicit map clear and snapshots the losing map", () => {
+    const local = mergeEncounterState(
+      { encounters: {}, meta: {} },
+      { encounters: { 1: stage(1, "remote") }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { now },
+    );
+    expect(local.encounters).toEqual({});
+    expect(local.conflicts["1"][0]).toMatchObject({
+      loser: "remote",
+      winner: "local",
+      reason: "map-clear",
+    });
+
+    const remote = mergeEncounterState(
+      { encounters: { 1: stage(1, "local") }, meta: { 1: meta("2026-01-02T00:00:00.000Z") } },
+      { encounters: {}, meta: {} },
+      { now },
+    );
+    expect(remote.encounters).toEqual({});
+    expect(remote.conflicts["1"][0].loser).toBe("local");
+  });
+
+  it("does not treat undefined, null or corrupt encounters as a clear", () => {
+    const filled = { 1: stage(1, "remote") };
+    const corrupt = normalizeEncounters("not-a-map");
+    expect(corrupt.clearAll).toBe(false);
+    expect(corrupt.encounters).toEqual({});
+    expect(mergeEncounterState({}, { encounters: filled }, { now }).encounters).toEqual(filled);
+    expect(
+      mergeEncounterState({ encounters: null }, { encounters: filled }, { now }).encounters,
+    ).toEqual(filled);
+    expect(
+      mergeEncounterState({ encounters: undefined }, { encounters: filled }, { now }).encounters,
+    ).toEqual(filled);
+  });
+
+  it("is idempotent for the same conflict", () => {
+    const local = {
+      encounters: { 1: stage(1, "local") },
+      meta: { 1: meta("2026-01-02T00:00:00.000Z") },
+    };
+    const remote = {
+      encounters: { 1: stage(1, "remote") },
+      meta: { 1: meta("2026-01-01T00:00:00.000Z") },
+    };
+    const first = mergeEncounterState(local, remote, { now });
+    const second = mergeEncounterState(local, remote, { now: "2027-01-01T00:00:00.000Z" });
+    expect(second.conflicts["1"]).toHaveLength(first.conflicts["1"].length);
   });
 });

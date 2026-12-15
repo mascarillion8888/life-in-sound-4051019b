@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { JourneyProgress } from "../journey-storage";
+import { loadJourney, type JourneyProgress } from "../journey-storage";
+import type { EncounterMap, MusicEncounter, TrackRef } from "../encounters";
 import type { Song } from "../song/types";
 import { dbCache } from "../cache/supabaseCache";
 
@@ -21,10 +22,52 @@ function song(over: Partial<Song> = {}): Song {
   };
 }
 
+function track(over: Partial<TrackRef> = {}): TrackRef {
+  return {
+    provider: "itunes",
+    providerId: "14617433",
+    title: "Upside Down",
+    artist: "Jack Johnson",
+    album: null,
+    artworkUrl: null,
+    releaseYear: 2002,
+    isrc: null,
+    genre: null,
+    mood: null,
+    ...over,
+  };
+}
+
+function encounter(over: Partial<MusicEncounter> = {}): MusicEncounter {
+  return {
+    id: "e1",
+    stageQuestionId: 1,
+    age: { kind: "unknown" },
+    tracks: [track()],
+    ...over,
+  };
+}
+
+function mapA(): EncounterMap {
+  return { 1: [encounter()] };
+}
+
+function mapB(): EncounterMap {
+  return {
+    2: [
+      encounter({
+        id: "e2",
+        stageQuestionId: 2,
+        tracks: [track({ providerId: "remote-b", title: "Remote B" })],
+      }),
+    ],
+  };
+}
+
 /**
  * Tests exercise the remote persistence layer's contract:
  *   - load reconciles server + local and writes the merged result back to local
- *   - save writes local first, then upserts to the server
+ *   - save writes local first, then upserts or CAS-updates the server
  *   - clear deletes server + local
  *   - when Supabase is unavailable, everything degrades to localStorage
  *   - network/permission failures never throw — local cache is the fallback
@@ -36,8 +79,9 @@ function song(over: Partial<Song> = {}): Song {
 type Chain = {
   select: (cols: string) => Chain;
   eq: (col: string, val: unknown) => Chain;
+  update: (row: unknown) => Chain;
   maybeSingle: () => Promise<{ data: unknown; error: unknown }>;
-  upsert: (row: unknown, opts?: { onConflict?: string }) => Promise<void>;
+  upsert: (row: unknown, opts?: { onConflict?: string }) => Promise<{ error: unknown }>;
   delete: () => { eq: (col: string, val: unknown) => Promise<void> };
 };
 
@@ -46,18 +90,28 @@ type FakeSupabase = {
   calls: string[];
 };
 
+type FakeResponse = { data: unknown; error: unknown };
+type FakeUpsertResponse = { error: unknown };
+
 function makeFakeSupabase(opts: {
   existing?: JourneyProgress | null;
   error?: unknown;
   throwOnFrom?: boolean;
+  responses?: FakeResponse[];
+  upsertResponses?: FakeUpsertResponse[];
+  updateResponses?: FakeResponse[];
 }): FakeSupabase {
   const calls: string[] = [];
-  const { existing, error, throwOnFrom } = opts;
+  const { existing, error, throwOnFrom, responses, upsertResponses, updateResponses } = opts;
+  let responseIndex = 0;
+  let upsertIndex = 0;
+  let updateIndex = 0;
   const fake: FakeSupabase = {
     calls,
     from: (table) => {
       calls.push(`from:${table}`);
       if (throwOnFrom) throw new Error("network down");
+      let operation: "select" | "update" = "select";
       const chain: Chain = {
         select: (cols) => {
           calls.push(`select:${cols}`);
@@ -67,18 +121,40 @@ function makeFakeSupabase(opts: {
           calls.push(`eq:${col}:${String(val)}`);
           return chain;
         },
+        update: (row) => {
+          operation = "update";
+          calls.push(`update:${JSON.stringify(row)}`);
+          return chain;
+        },
         maybeSingle: async () => {
-          calls.push("maybeSingle");
+          calls.push(operation === "update" ? "update:maybeSingle" : "maybeSingle");
+          if (operation === "update") {
+            const response = updateResponses?.[updateIndex++];
+            return response ?? { data: null, error: null };
+          }
+          if (responses && responseIndex < responses.length) {
+            return responses[responseIndex++];
+          }
           if (error) return { data: null, error };
           return {
             data: existing
-              ? { current: existing.current, answers: existing.answers, songs: existing.songs }
+              ? {
+                  current: existing.current,
+                  answers: existing.answers,
+                  songs: existing.songs,
+                  encounters: existing.encounters ?? null,
+                  encounters_meta: existing.encounters_meta ?? {},
+                  encounters_rev: existing.encounters_rev ?? 0,
+                  encounters_conflicts: existing.encounters_conflicts ?? {},
+                }
               : null,
             error: null,
           };
         },
         upsert: async (row, o) => {
           calls.push(`upsert:${JSON.stringify(row)}:${o?.onConflict ?? ""}`);
+          const response = upsertResponses?.[upsertIndex++];
+          return response ?? { error: null };
         },
         delete: () => ({
           eq: async (col, val) => {
@@ -109,6 +185,7 @@ import {
   loadRemoteJourney,
   resolveJourneyForUser,
   saveRemoteJourney,
+  saveRemoteJourneyResult,
 } from "./journey-remote";
 
 describe("loadRemoteJourney", () => {
@@ -493,5 +570,1006 @@ describe("withLocalPeriods — a restore never erases a locally stored period", 
     const result = await loadRemoteJourney("user-1");
 
     expect(result?.songs[1].period).toBe("now");
+  });
+});
+
+describe("encounter read integration (7.3)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    dbCache.invalidate();
+    setFake(null);
+  });
+
+  it("selects the encounters column", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await loadRemoteJourney("user-1");
+
+    expect(fake.calls.filter((c) => c.startsWith("select:"))).toEqual([
+      "select:current, answers, songs, encounters, encounters_meta, encounters_rev, encounters_conflicts",
+    ]);
+  });
+
+  it("restores a valid encounter map from the server", async () => {
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "x" }, songs: {}, encounters: mapA() },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toEqual(mapA());
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+  });
+
+  it("treats a null encounters column as absent (legacy)", async () => {
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "x" }, songs: {} },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toBeUndefined();
+    expect("encounters" in (result ?? {})).toBe(false);
+  });
+
+  it("keeps an explicit empty map as a clear", async () => {
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "x" }, songs: {}, encounters: {} },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toEqual({});
+  });
+
+  it("retries once with the legacy select on 42703 + encounters", async () => {
+    const fake = makeFakeSupabase({
+      responses: [
+        {
+          data: null,
+          error: {
+            code: "42703",
+            message: "column journeys.encounters does not exist",
+            details: "",
+            hint: "",
+          },
+        },
+        { data: { current: 2, answers: { 1: "x" }, songs: {} }, error: null },
+      ],
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.current).toBe(2);
+    expect(fake.calls.filter((c) => c.startsWith("select:"))).toEqual([
+      "select:current, answers, songs, encounters, encounters_meta, encounters_rev, encounters_conflicts",
+      "select:current, answers, songs",
+    ]);
+  });
+
+  it("retries once with the legacy select on PGRST204 + encounters", async () => {
+    const fake = makeFakeSupabase({
+      responses: [
+        {
+          data: null,
+          error: {
+            code: "PGRST204",
+            message: "Could not find the 'encounters' column of 'journeys' in the schema cache",
+            details: "",
+            hint: "",
+          },
+        },
+        { data: { current: 3, answers: { 1: "x" }, songs: {} }, error: null },
+      ],
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.current).toBe(3);
+    expect(fake.calls.filter((c) => c.startsWith("select:"))).toHaveLength(2);
+  });
+
+  it("does not retry when 42703 names a different column", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({ current: 1, answers: { 1: "local" }, songs: {} }),
+    );
+    const fake = makeFakeSupabase({
+      responses: [
+        {
+          data: null,
+          error: {
+            code: "42703",
+            message: "column journeys.answers does not exist",
+            details: "",
+            hint: "",
+          },
+        },
+      ],
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.answers).toEqual({ 1: "local" });
+    expect(fake.calls.filter((c) => c.startsWith("select:"))).toHaveLength(1);
+  });
+
+  it("does not retry for other error codes", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({ current: 1, answers: { 1: "local" }, songs: {} }),
+    );
+    const fake = makeFakeSupabase({
+      error: {
+        code: "42501",
+        message: "permission denied for table journeys",
+        details: "",
+        hint: "",
+      },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.answers).toEqual({ 1: "local" });
+    expect(fake.calls.filter((c) => c.startsWith("select:"))).toHaveLength(1);
+  });
+
+  it("local A + remote {}: clear wins in memory, local A is preserved", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 2,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "remote" }, songs: {}, encounters: {} },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toEqual({});
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+    expect(dbCache.get<JourneyProgress>("journey:user-1")?.encounters).toEqual({});
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+
+  it("local {} + remote B: clear wins in memory, remote B is not deleted", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 2,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: {},
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "remote" }, songs: {}, encounters: mapB() },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toEqual({});
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual({});
+    expect(dbCache.get<JourneyProgress>("journey:user-1")?.encounters).toEqual({});
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+
+  it("local A + remote B (different stages): both stages survive, local A preserved", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: {
+        current: 2,
+        answers: { 1: "remote", 2: "second" },
+        songs: {},
+        encounters: mapB(),
+      },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toEqual({ ...mapA(), ...mapB() });
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+    expect(dbCache.get<JourneyProgress>("journey:user-1")?.encounters).toEqual({
+      ...mapA(),
+      ...mapB(),
+    });
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+
+  it("local absent + remote B: remote map is cached locally", async () => {
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "x" }, songs: {}, encounters: mapB() },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters).toEqual(mapB());
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapB());
+  });
+
+  it("both sources absent: no encounters field", async () => {
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "x" }, songs: {} },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect("encounters" in (result ?? {})).toBe(false);
+  });
+
+  it("saveRemoteJourney keeps local encounters and does not send them to the server", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+      }),
+    );
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await saveRemoteJourney("user-42", { current: 2, answers: { 1: "x" }, songs: {} });
+
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+    const upsertCall = fake.calls.find((c) => c.startsWith("upsert:"));
+    expect(upsertCall).toBeTruthy();
+    const payload = JSON.parse(upsertCall!.slice("upsert:".length).replace(/:user_id$/, ""));
+    expect(payload.encounters).toBeUndefined();
+  });
+});
+
+describe("7.3 G1–G4 — two-source encounter protection", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    dbCache.invalidate();
+    setFake(null);
+  });
+
+  it("G1 — local base without encounters keeps the remote encounter map", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 2,
+        answers: { 1: "local-1", 2: "local-2" },
+        songs: {},
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: {
+        current: 1,
+        answers: { 1: "remote-1" },
+        songs: {},
+        encounters: mapB(),
+      },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-g1");
+
+    expect(result?.encounters).toEqual(mapB());
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapB());
+    expect(dbCache.get<JourneyProgress>("journey:user-g1")?.encounters).toEqual(mapB());
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+
+  it("G2 — remote base without encounters keeps the local encounter map", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local-1" },
+        songs: {},
+        encounters: mapA(),
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: {
+        current: 2,
+        answers: { 1: "remote-1", 2: "remote-2" },
+        songs: {},
+      },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-g2");
+
+    expect(result?.encounters).toEqual(mapA());
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+    expect(dbCache.get<JourneyProgress>("journey:user-g2")?.encounters).toEqual(mapA());
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+
+  it("G3 — local explicit clear wins over a fuller remote encounter map", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local-1" },
+        songs: {},
+        encounters: {},
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: {
+        current: 2,
+        answers: { 1: "remote-1", 2: "remote-2" },
+        songs: {},
+        encounters: mapB(),
+      },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-g3");
+
+    expect(result?.encounters).toEqual({});
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual({});
+    expect(dbCache.get<JourneyProgress>("journey:user-g3")?.encounters).toEqual({});
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+
+  it("G4 — remote explicit clear wins over a local encounter map without overwriting it", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local-1" },
+        songs: {},
+        encounters: mapA(),
+      }),
+    );
+    const fake = makeFakeSupabase({
+      existing: {
+        current: 2,
+        answers: { 1: "remote-1", 2: "remote-2" },
+        songs: {},
+        encounters: {},
+      },
+    });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-g4");
+
+    expect(result?.encounters).toEqual({});
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+    expect(dbCache.get<JourneyProgress>("journey:user-g4")?.encounters).toEqual({});
+    expect(fake.calls.some((c) => c.startsWith("upsert:") || c.startsWith("delete:"))).toBe(false);
+  });
+});
+
+const parseUpsertPayload = (call: string): Record<string, unknown> =>
+  JSON.parse(call.slice("upsert:".length).replace(/:user_id$/, "")) as Record<string, unknown>;
+
+const parseUpdatePayload = (call: string): Record<string, unknown> =>
+  JSON.parse(call.slice("update:".length)) as Record<string, unknown>;
+
+describe("saveRemoteJourney — encounter write (7.4)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    dbCache.invalidate();
+    setFake(null);
+  });
+
+  it("includes encounters when defined and never sends server-owned fields", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 2,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    const upsertCall = fake.calls.find((call) => call.startsWith("upsert:"));
+    expect(upsertCall).toBeTruthy();
+    const payload = parseUpsertPayload(upsertCall!);
+    expect(payload.encounters).toEqual(mapA());
+    expect(payload.encounters_meta).toMatchObject({ 1: { origin: "client", state: "present" } });
+    expect(payload.encounters_rev).toBeUndefined();
+    expect(payload.encounters_conflicts).toBeUndefined();
+  });
+
+  it("omits encounters when undefined", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", { current: 2, answers: { 1: "x" }, songs: {} });
+
+    const payload = parseUpsertPayload(fake.calls.find((call) => call.startsWith("upsert:"))!);
+    expect("encounters" in payload).toBe(false);
+  });
+
+  it("never sends a null encounters value", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 2,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: null as unknown as EncounterMap,
+    });
+
+    const payload = parseUpsertPayload(fake.calls.find((call) => call.startsWith("upsert:"))!);
+    expect("encounters" in payload).toBe(false);
+  });
+
+  it("retries once without encounters on 42703 and keeps the local map", async () => {
+    const fake = makeFakeSupabase({
+      existing: null,
+      upsertResponses: [
+        {
+          error: {
+            code: "42703",
+            message: "column journeys.encounters does not exist",
+            details: "",
+            hint: "",
+          },
+        },
+        { error: null },
+      ],
+    });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 2,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    const upserts = fake.calls.filter((call) => call.startsWith("upsert:"));
+    expect(upserts).toHaveLength(2);
+    expect(parseUpsertPayload(upserts[0]).encounters).toEqual(mapA());
+    expect("encounters" in parseUpsertPayload(upserts[1])).toBe(false);
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters).toEqual(mapA());
+  });
+
+  it("retries once on PGRST204 + encounters", async () => {
+    const fake = makeFakeSupabase({
+      existing: null,
+      upsertResponses: [
+        {
+          error: {
+            code: "PGRST204",
+            message: "Could not find the 'encounters' column of 'journeys' in the schema cache",
+            details: "",
+            hint: "",
+          },
+        },
+        { error: null },
+      ],
+    });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 2,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(fake.calls.filter((call) => call.startsWith("upsert:"))).toHaveLength(2);
+  });
+
+  it("does not retry for other errors", async () => {
+    const fake = makeFakeSupabase({
+      existing: null,
+      upsertResponses: [
+        { error: { code: "42501", message: "permission denied", details: "", hint: "" } },
+      ],
+    });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 2,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(fake.calls.filter((call) => call.startsWith("upsert:"))).toHaveLength(1);
+  });
+
+  it("preserves a rich remote map through restore + save", async () => {
+    const rich: EncounterMap = {
+      1: [
+        {
+          id: "rich-1",
+          stageQuestionId: 1,
+          age: { kind: "exact", value: 9 },
+          story: "A memory",
+          emotion: "joy",
+          tracks: [track({ providerId: "a" }), track({ providerId: "b" })],
+        },
+      ],
+    };
+    const fake = makeFakeSupabase({
+      existing: { current: 1, answers: { 1: "x" }, songs: {}, encounters: rich },
+      updateResponses: [
+        {
+          data: {
+            current: 1,
+            answers: { 1: "x" },
+            songs: {},
+            encounters: rich,
+            encounters_meta: {},
+            encounters_rev: 1,
+            encounters_conflicts: {},
+          },
+          error: null,
+        },
+      ],
+    });
+    setFake(fake);
+
+    const loaded = await loadRemoteJourney("user-1");
+    expect(loaded?.encounters).toEqual(rich);
+
+    await saveRemoteJourney("user-1", loaded!);
+    const payload = parseUpdatePayload(fake.calls.find((call) => call.startsWith("update:"))!);
+    expect(payload.encounters).toEqual(rich);
+  });
+});
+
+describe("saveRemoteJourney — legacy mirror (7.5)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    dbCache.invalidate();
+    setFake(null);
+  });
+
+  it("writes the same mirror-consistent songs and encounters to local and remote", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+    const songs = { 1: song({ provider: "itunes", providerId: "c", title: "C" }) };
+    const encounters = {
+      1: [
+        {
+          ...encounter({ id: "e", stageQuestionId: 1 }),
+          tracks: [track({ providerId: "a" }), track({ providerId: "b" })],
+        },
+      ],
+    };
+
+    await saveRemoteJourney("user-1", { current: 1, answers: {}, songs, encounters });
+
+    const payload = parseUpsertPayload(fake.calls.find((call) => call.startsWith("upsert:"))!);
+    expect(payload.songs).toEqual(songs);
+    expect(
+      (payload.encounters as EncounterMap)[1][0].tracks.map((item) => item.providerId),
+    ).toEqual(["a", "b", "c"]);
+
+    const local = loadJourney();
+    expect(local?.songs).toEqual(songs);
+    expect(local?.encounters![1][0].tracks.map((item) => item.providerId)).toEqual(["a", "b", "c"]);
+  });
+
+  it("clears both songs and encounters on an explicit {}", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 1,
+      answers: {},
+      songs: { 1: song({ provider: "itunes", providerId: "1" }) },
+      encounters: {},
+    });
+
+    const payload = parseUpsertPayload(fake.calls.find((call) => call.startsWith("upsert:"))!);
+    expect(payload.songs).toEqual({});
+    expect(payload.encounters).toEqual({});
+    expect(loadJourney()?.songs).toEqual({});
+    expect(loadJourney()?.encounters).toEqual({});
+  });
+
+  it("removes only the cleared stage's mirror song", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+    const songs = {
+      1: song({ provider: "itunes", providerId: "1" }),
+      2: song({ provider: "itunes", providerId: "2" }),
+    };
+
+    await saveRemoteJourney("user-1", {
+      current: 1,
+      answers: {},
+      songs,
+      encounters: { 1: [] },
+    });
+
+    const payload = parseUpsertPayload(fake.calls.find((call) => call.startsWith("upsert:"))!);
+    expect(payload.songs).toEqual({ 2: songs[2] });
+    expect(payload.encounters).toEqual({ 1: [] });
+    expect(loadJourney()?.songs).toEqual({ 2: songs[2] });
+  });
+
+  it("does not backfill a legacy songs-only payload at the storage layer", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+
+    await saveRemoteJourney("user-1", {
+      current: 1,
+      answers: {},
+      songs: { 1: song({ provider: "itunes", providerId: "a" }) },
+    });
+
+    const payload = parseUpsertPayload(fake.calls.find((call) => call.startsWith("upsert:"))!);
+    expect("encounters" in payload).toBe(false);
+    expect(loadJourney()?.encounters).toBeUndefined();
+  });
+
+  it("retries pre-0006 with mirror-normalized songs and no encounters", async () => {
+    const fake = makeFakeSupabase({
+      existing: null,
+      upsertResponses: [
+        {
+          error: {
+            code: "42703",
+            message: "column journeys.encounters does not exist",
+            details: "",
+            hint: "",
+          },
+        },
+        { error: null },
+      ],
+    });
+    setFake(fake);
+    const songs = { 1: song({ provider: "itunes", providerId: "c", title: "C" }) };
+    const encounters = {
+      1: [
+        {
+          ...encounter({ id: "e", stageQuestionId: 1 }),
+          tracks: [track({ providerId: "a" }), track({ providerId: "b" })],
+        },
+      ],
+    };
+
+    await saveRemoteJourney("user-1", { current: 1, answers: {}, songs, encounters });
+
+    const upserts = fake.calls.filter((call) => call.startsWith("upsert:"));
+    expect(upserts).toHaveLength(2);
+    const first = parseUpsertPayload(upserts[0]);
+    expect(first.songs).toEqual(songs);
+    expect((first.encounters as EncounterMap)[1][0].tracks.map((item) => item.providerId)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    const retry = parseUpsertPayload(upserts[1]);
+    expect("encounters" in retry).toBe(false);
+    expect(retry.songs).toEqual(songs);
+    expect(loadJourney()?.songs).toEqual(songs);
+  });
+
+  it("is idempotent across repeated remote saves", async () => {
+    const fake = makeFakeSupabase({ existing: null });
+    setFake(fake);
+    const songs = { 1: song({ provider: "itunes", providerId: "c" }) };
+    const encounters = {
+      1: [
+        {
+          ...encounter({ id: "e", stageQuestionId: 1 }),
+          tracks: [track({ providerId: "a" }), track({ providerId: "b" })],
+        },
+      ],
+    };
+
+    await saveRemoteJourney("user-1", { current: 1, answers: {}, songs, encounters });
+    await saveRemoteJourney("user-1", { current: 1, answers: {}, songs, encounters });
+
+    const upserts = fake.calls.filter((call) => call.startsWith("upsert:"));
+    expect(upserts).toHaveLength(2);
+    for (const call of upserts) {
+      const payload = parseUpsertPayload(call);
+      expect(
+        (payload.encounters as EncounterMap)[1][0].tracks.map((item) => item.providerId),
+      ).toEqual(["a", "b", "c"]);
+    }
+  });
+});
+
+describe("saveRemoteJourney — 7.6 CAS and retry", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    dbCache.invalidate();
+    setFake(null);
+  });
+
+  it("records rev 0 after the first encounter insert and uses CAS next time", async () => {
+    const fake = makeFakeSupabase({
+      existing: null,
+      updateResponses: [
+        {
+          data: {
+            current: 1,
+            answers: { 1: "x" },
+            songs: {},
+            encounters: mapA(),
+            encounters_meta: {},
+            encounters_rev: 1,
+            encounters_conflicts: {},
+          },
+          error: null,
+        },
+      ],
+    });
+    setFake(fake);
+
+    await saveRemoteJourneyResult("user-1", {
+      current: 1,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: mapA(),
+    });
+    expect(JSON.parse(localStorage.getItem("soundmap.journey.v1")!).encounters_rev).toBe(0);
+
+    await saveRemoteJourneyResult("user-1", {
+      current: 1,
+      answers: { 1: "x" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(fake.calls).toContain("eq:encounters_rev:0");
+    expect(fake.calls.some((call) => call.startsWith("update:{"))).toBe(true);
+  });
+
+  it("persists the losing snapshot even when the local map is preserved", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+        encounters_meta: { 1: { updatedAt: "2026-01-01T00:00:00.000Z" } },
+        encounters_rev: 1,
+      }),
+    );
+    const remoteRow = {
+      current: 1,
+      answers: { 1: "remote" },
+      songs: {},
+      encounters: {
+        1: [encounter({ tracks: [track({ providerId: "remote-b" })] })],
+      },
+      encounters_meta: { 1: { updatedAt: "2026-01-02T00:00:00.000Z" } },
+      encounters_rev: 2,
+      encounters_conflicts: {},
+    };
+    const fake = makeFakeSupabase({ existing: remoteRow });
+    setFake(fake);
+
+    const result = await loadRemoteJourney("user-1");
+
+    expect(result?.encounters![1][0].tracks[0].providerId).toBe("remote-b");
+    const cached = JSON.parse(localStorage.getItem("soundmap.journey.v1")!);
+    // 7.3 guard keeps the local map; the losing snapshot is still persisted.
+    expect(cached.encounters[1][0].tracks[0].providerId).toBe("14617433");
+    expect(cached.encounters_conflicts["1"][0].loser).toBe("local");
+    expect(cached.encounters_rev).toBe(2);
+  });
+
+  it("does not blind-upsert an existing row when the local revision is missing", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+        encounters_meta: { 1: { updatedAt: "2026-01-01T00:00:00.000Z" } },
+      }),
+    );
+    const remoteRow = {
+      current: 2,
+      answers: { 1: "remote", 2: "remote-2" },
+      songs: {},
+      encounters: mapB(),
+      encounters_meta: { 2: { updatedAt: "2026-01-02T00:00:00.000Z" } },
+      encounters_rev: 2,
+      encounters_conflicts: {},
+    };
+    const fake = makeFakeSupabase({
+      existing: remoteRow,
+      updateResponses: [
+        {
+          data: {
+            ...remoteRow,
+            encounters: { ...mapA(), ...mapB() },
+            encounters_rev: 3,
+          },
+          error: null,
+        },
+      ],
+    });
+    setFake(fake);
+
+    const result = await saveRemoteJourneyResult("user-1", {
+      current: 1,
+      answers: { 1: "local" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(result).toMatchObject({ status: "saved", attempts: 1 });
+    expect(fake.calls.filter((call) => call.startsWith("upsert:"))).toHaveLength(0);
+    expect(fake.calls).toContain("eq:encounters_rev:2");
+    const update = fake.calls.find((call) => call.startsWith("update:{"));
+    expect(Object.keys(parseUpdatePayload(update!).encounters as object)).toEqual(["1", "2"]);
+  });
+
+  it("detects a revision mismatch, re-reads and retries with the new revision", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+        encounters_meta: { 1: { updatedAt: "2026-01-01T00:00:00.000Z" } },
+        encounters_rev: 1,
+      }),
+    );
+    const remoteRow = {
+      current: 2,
+      answers: { 1: "remote", 2: "remote-2" },
+      songs: {},
+      encounters: mapB(),
+      encounters_meta: { 2: { updatedAt: "2026-01-02T00:00:00.000Z" } },
+      encounters_rev: 2,
+      encounters_conflicts: {},
+    };
+    const fake = makeFakeSupabase({
+      responses: [{ data: remoteRow, error: null }],
+      updateResponses: [
+        { data: null, error: null },
+        {
+          data: {
+            ...remoteRow,
+            encounters: { ...mapA(), ...mapB() },
+            encounters_rev: 3,
+          },
+          error: null,
+        },
+      ],
+    });
+    setFake(fake);
+
+    const result = await saveRemoteJourneyResult("user-1", {
+      current: 1,
+      answers: { 1: "local" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(result).toMatchObject({ status: "saved", attempts: 2 });
+    const updates = fake.calls.filter((call) => call.startsWith("update:{"));
+    expect(updates).toHaveLength(2);
+    expect(parseUpdatePayload(updates[0]).encounters).toEqual(mapA());
+    expect(Object.keys(parseUpdatePayload(updates[1]).encounters as object)).toEqual(["1", "2"]);
+    expect(fake.calls).toContain("eq:encounters_rev:1");
+    expect(fake.calls).toContain("eq:encounters_rev:2");
+  });
+
+  it("exhausts the retry limit without a blind overwrite and keeps the loser snapshot", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+        encounters_meta: { 1: { updatedAt: "2026-01-01T00:00:00.000Z" } },
+        encounters_rev: 1,
+      }),
+    );
+    const remoteRow = {
+      current: 1,
+      answers: { 1: "remote" },
+      songs: {},
+      encounters: {
+        1: [encounter({ tracks: [track({ providerId: "remote-b" })] })],
+      },
+      encounters_meta: { 1: { updatedAt: "2026-01-02T00:00:00.000Z" } },
+      encounters_rev: 2,
+      encounters_conflicts: {},
+    };
+    const fake = makeFakeSupabase({
+      responses: [
+        { data: remoteRow, error: null },
+        { data: remoteRow, error: null },
+        { data: remoteRow, error: null },
+      ],
+      updateResponses: [
+        { data: null, error: null },
+        { data: null, error: null },
+        { data: null, error: null },
+      ],
+    });
+    setFake(fake);
+
+    const result = await saveRemoteJourneyResult("user-1", {
+      current: 1,
+      answers: { 1: "local" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(result).toEqual({ status: "cas-exhausted", attempts: 3 });
+    expect(fake.calls.filter((call) => call.startsWith("upsert:"))).toHaveLength(0);
+    expect(fake.calls.filter((call) => call.startsWith("update:{")).length).toBe(3);
+
+    const cached = JSON.parse(localStorage.getItem("soundmap.journey.v1")!);
+    expect(cached.encounters[1][0].tracks[0].providerId).toBe("remote-b");
+    expect(cached.encounters_conflicts["1"][0].loser).toBe("local");
+    expect(cached.encounters_conflicts["1"][0].encounters[0].tracks[0].providerId).toBe("14617433");
+  });
+
+  it("falls back to the legacy upsert when encounters columns are missing", async () => {
+    localStorage.setItem(
+      "soundmap.journey.v1",
+      JSON.stringify({
+        current: 1,
+        answers: { 1: "local" },
+        songs: {},
+        encounters: mapA(),
+        encounters_rev: 1,
+      }),
+    );
+    const fake = makeFakeSupabase({
+      updateResponses: [
+        {
+          data: null,
+          error: {
+            code: "42703",
+            message: "column journeys.encounters does not exist",
+            details: "",
+            hint: "",
+          },
+        },
+      ],
+    });
+    setFake(fake);
+
+    const result = await saveRemoteJourneyResult("user-1", {
+      current: 1,
+      answers: { 1: "local" },
+      songs: {},
+      encounters: mapA(),
+    });
+
+    expect(result).toMatchObject({ status: "legacy", attempts: 1 });
+    const upsert = fake.calls.find((call) => call.startsWith("upsert:"));
+    expect(upsert).toBeTruthy();
+    expect(parseUpsertPayload(upsert!).encounters).toBeUndefined();
   });
 });

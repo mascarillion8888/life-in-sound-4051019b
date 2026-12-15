@@ -1,0 +1,401 @@
+{
+  "current": 9,
+  "answers": {
+    "1": "Dreams",
+    "2": "Smells Like Teen Spirit",
+    "3": "A Case of You",
+    "4": "Heroes",
+    "5": "Back to Black",
+    "6": "The Queen Is Dead",
+    "7": "Dreams",
+    "8": "Thriller"
+  },
+  "songs": {
+    "1": {
+      "provider": "manual",
+      "providerId": "manual-dreams",
+      "title": "Dreams",
+      "artist": "Fleetwood Mac",
+      "album": "Rumours",
+      "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/f/fb/FMacRumours.PNG",
+      "releaseYear": 1977,
+      "isrc": null,
+      "genre": "rock",
+      "mood": "Nostalgic",
+      "period": "childhood"
+    },
+    "2": {
+      "provider": "manual",
+      "providerId": "manual-teen-spirit",
+      "title": "Smells Like Teen Spirit",
+      "artist": "Nirvana",
+      "album": "Nevermind",
+      "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/b/b7/NirvanaNevermindalbumcover.jpg",
+      "releaseYear": 1991,
+      "isrc": null,
+      "genre": "rock",
+      "mood": "Energetic",
+      "period": "teen"
+    },
+    "3": {
+      "provider": "manual",
+      "providerId": "manual-case-of-you",
+      "title": "A Case of You",
+      "artist": "Joni Mitchell",
+      "album": "Blue",
+      "artworkUrl": null,
+      "releaseYear": 1971,
+      "isrc": null,
+      "genre": "folk",
+      "mood": "Romantic",
+      "period": "youth"
+    },
+    "4": {
+      "provider": "manual",
+      "providerId": "manual-heroes",
+      "title": "Heroes",
+      "artist": "David Bowie",
+      "album": "Heroes",
+      "artworkUrl": null,
+      "releaseYear": 1977,
+      "isrc": null,
+      "genre": "rock",
+      "mood": "Euphoric",
+      "period": "adulthood"
+    },
+    "5": {
+      "provider": "manual",
+      "providerId": "manual-back-to-black",
+      "title": "Back to Black",
+      "artist": "Amy Winehouse",
+      "album": "Back to Black",
+      "artworkUrl": null,
+      "releaseYear": 2006,
+      "isrc": null,
+      "genre": "soul",
+      "mood": "Melancholic",
+      "period": "adulthood"
+    },
+    "6": {
+      "provider": "manual",
+      "providerId": "manual-queen-dead",
+      "title": "The Queen Is Dead",
+      "artist": "The Smiths",
+      "album": "The Queen Is Dead",
+      "artworkUrl": null,
+      "releaseYear": 1986,
+      "isrc": null,
+      "genre": "indie",
+      "mood": "Dark",
+      "period": "adulthood"
+    },
+    "7": {
+      "provider": "manual",
+      "providerId": "manual-dreams",
+      "title": "Dreams",
+      "artist": "Fleetwood Mac",
+      "album": "Rumours",
+      "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/f/fb/FMacRumours.PNG",
+      "releaseYear": 1977,
+      "isrc": null,
+      "genre": "rock",
+      "mood": "Nostalgic",
+      "period": "childhood"
+    },
+    "8": {
+      "provider": "manual",
+      "providerId": "manual-thriller",
+      "title": "Thriller",
+      "artist": "Michael Jackson",
+      "album": "Thriller",
+      "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/5/55/Michael_Jackson_-_Thriller.png",
+      "releaseYear": 1982,
+      "isrc": null,
+      "genre": "pop",
+      "mood": "Energetic",
+      "period": "childhood"
+    }
+  },
+  "encounters": {
+    "1": [
+      {
+        "id": "e1-1",
+        "stageQuestionId": 1,
+        "age": {
+          "kind": "exact",
+          "value": 7
+        },
+        "story": "The first song I remember hearing from the back seat of my father’s car, rain on the windows.",
+        "emotion": "wonder",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-dreams",
+            "title": "Dreams",
+            "artist": "Fleetwood Mac",
+            "album": "Rumours",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/f/fb/FMacRumours.PNG",
+            "releaseYear": 1977,
+            "isrc": null,
+            "genre": "rock",
+            "mood": "Nostalgic",
+            "period": "childhood"
+          }
+        ]
+      },
+      {
+        "id": "e1-2",
+        "stageQuestionId": 1,
+        "age": {
+          "kind": "exact",
+          "value": 9
+        },
+        "story": "The cassette cover looked like a secret I was not old enough to understand.",
+        "emotion": "curiosity",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-thriller",
+            "title": "Thriller",
+            "artist": "Michael Jackson",
+            "album": "Thriller",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/5/55/Michael_Jackson_-_Thriller.png",
+            "releaseYear": 1982,
+            "isrc": null,
+            "genre": "pop",
+            "mood": "Energetic",
+            "period": "childhood"
+          }
+        ]
+      }
+    ],
+    "2": [
+      {
+        "id": "e2-1",
+        "stageQuestionId": 2,
+        "age": {
+          "kind": "range",
+          "from": 13,
+          "to": 15
+        },
+        "story": "I played it loud enough to make the walls feel smaller and the future feel possible.",
+        "emotion": "rebellion",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-teen-spirit",
+            "title": "Smells Like Teen Spirit",
+            "artist": "Nirvana",
+            "album": "Nevermind",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/b/b7/NirvanaNevermindalbumcover.jpg",
+            "releaseYear": 1991,
+            "isrc": null,
+            "genre": "rock",
+            "mood": "Energetic",
+            "period": "teen"
+          },
+          {
+            "provider": "manual",
+            "providerId": "manual-light",
+            "title": "There Is a Light That Never Goes Out",
+            "artist": "The Smiths",
+            "album": "The Queen Is Dead",
+            "artworkUrl": null,
+            "releaseYear": 1986,
+            "isrc": null,
+            "genre": "indie",
+            "mood": "Melancholic",
+            "period": "teen"
+          }
+        ]
+      }
+    ],
+    "3": [
+      {
+        "id": "e3-1",
+        "stageQuestionId": 3,
+        "age": {
+          "kind": "exact",
+          "value": 19
+        },
+        "story": "A borrowed room, a borrowed record, and the first person who made silence feel safe.",
+        "emotion": "tenderness",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-case-of-you",
+            "title": "A Case of You",
+            "artist": "Joni Mitchell",
+            "album": "Blue",
+            "artworkUrl": null,
+            "releaseYear": 1971,
+            "isrc": null,
+            "genre": "folk",
+            "mood": "Romantic",
+            "period": "youth"
+          }
+        ]
+      },
+      {
+        "id": "e3-2",
+        "stageQuestionId": 3,
+        "age": {
+          "kind": "exact",
+          "value": 21
+        },
+        "story": "We drove nowhere in particular and sang every word badly.",
+        "emotion": "joy",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-come-together",
+            "title": "Come Together",
+            "artist": "The Beatles",
+            "album": "Abbey Road",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a4/The_Beatles_Abbey_Road_album_cover.jpg/500px-The_Beatles_Abbey_Road_album_cover.jpg",
+            "releaseYear": 1969,
+            "isrc": null,
+            "genre": "rock",
+            "mood": "Playful",
+            "period": "youth"
+          }
+        ]
+      }
+    ],
+    "4": [
+      {
+        "id": "e4-1",
+        "stageQuestionId": 4,
+        "age": {
+          "kind": "exact",
+          "value": 24
+        },
+        "story": "A train platform at dawn. The song made leaving feel like a promise instead of a loss.",
+        "emotion": "hope",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-heroes",
+            "title": "Heroes",
+            "artist": "David Bowie",
+            "album": "Heroes",
+            "artworkUrl": null,
+            "releaseYear": 1977,
+            "isrc": null,
+            "genre": "rock",
+            "mood": "Euphoric",
+            "period": "adulthood"
+          }
+        ]
+      }
+    ],
+    "5": [
+      {
+        "id": "e5-1",
+        "stageQuestionId": 5,
+        "age": {
+          "kind": "exact",
+          "value": 31
+        },
+        "story": "I learned that ambition can sound like a beautiful room with no windows.",
+        "emotion": "restlessness",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-back-to-black",
+            "title": "Back to Black",
+            "artist": "Amy Winehouse",
+            "album": "Back to Black",
+            "artworkUrl": null,
+            "releaseYear": 2006,
+            "isrc": null,
+            "genre": "soul",
+            "mood": "Melancholic",
+            "period": "adulthood"
+          }
+        ]
+      }
+    ],
+    "6": [
+      {
+        "id": "e6-1",
+        "stageQuestionId": 6,
+        "age": {
+          "kind": "range",
+          "from": 36,
+          "to": 41
+        },
+        "story": "For a while I could not listen to anything that reminded me of home.",
+        "emotion": "grief",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-queen-dead",
+            "title": "The Queen Is Dead",
+            "artist": "The Smiths",
+            "album": "The Queen Is Dead",
+            "artworkUrl": null,
+            "releaseYear": 1986,
+            "isrc": null,
+            "genre": "indie",
+            "mood": "Dark",
+            "period": "adulthood"
+          }
+        ]
+      }
+    ],
+    "7": [
+      {
+        "id": "e7-1",
+        "stageQuestionId": 7,
+        "age": {
+          "kind": "exact",
+          "value": 49
+        },
+        "story": "I heard it again in a supermarket and had to stop walking. Same song, different life.",
+        "emotion": "recognition",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-dreams",
+            "title": "Dreams",
+            "artist": "Fleetwood Mac",
+            "album": "Rumours",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/f/fb/FMacRumours.PNG",
+            "releaseYear": 1977,
+            "isrc": null,
+            "genre": "rock",
+            "mood": "Nostalgic",
+            "period": "childhood"
+          }
+        ]
+      }
+    ],
+    "8": [
+      {
+        "id": "e8-1",
+        "stageQuestionId": 8,
+        "age": {
+          "kind": "unknown"
+        },
+        "story": "Now it is the song I put on when I want to remember that joy is still allowed.",
+        "emotion": "gratitude",
+        "tracks": [
+          {
+            "provider": "manual",
+            "providerId": "manual-thriller",
+            "title": "Thriller",
+            "artist": "Michael Jackson",
+            "album": "Thriller",
+            "artworkUrl": "https://upload.wikimedia.org/wikipedia/en/5/55/Michael_Jackson_-_Thriller.png",
+            "releaseYear": 1982,
+            "isrc": null,
+            "genre": "pop",
+            "mood": "Energetic",
+            "period": "childhood"
+          }
+        ]
+      }
+    ]
+  }
+}

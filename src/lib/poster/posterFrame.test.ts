@@ -86,6 +86,8 @@ describe("A2 — frame across every variant", () => {
       "two-column": "double-rule",
       "compact-grid": "corner-marks",
       "portal-grid": "double-rule",
+      "stage-grid": "corner-marks",
+      "p5-main": "double-rule",
     };
     for (const count of COUNTS) {
       const layout = composePosterLayout(model(count));

@@ -93,7 +93,13 @@ export type EncounterDiagnosticCode =
   | "invalid-story"
   | "invalid-emotion"
   | "invalid-card-stage"
-  | "duplicate-card-stage";
+  | "duplicate-card-stage"
+  | "bootstrap-incomplete"
+  | "invalid-next-song"
+  | "previous-song-missing"
+  | "previous-track-not-found"
+  | "mirror-track-appended"
+  | "mirror-representative-ambiguous";
 
 /** A normalization finding. Never thrown — always reported alongside the data. */
 export type EncounterDiagnostic = {
@@ -478,5 +484,865 @@ export function resolveEncounters(
     diagnostics: normalized.diagnostics,
     present: true,
     clearAll: false,
+  };
+}
+
+/**
+ * Canonical stage ids, in order. A write plan may only ever produce these keys.
+ */
+const CANONICAL_STAGE_IDS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+/**
+ * Mirrors `isValidSong` (journey-storage) without importing it: importing the
+ * storage layer here would create a storage ↔ encounters cycle. The test suite
+ * asserts this mirror agrees with `isValidSong`.
+ */
+function isSongShapeValid(value: unknown): value is Song {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.provider === "string" &&
+    v.provider.length > 0 &&
+    typeof v.providerId === "string" &&
+    v.providerId.length > 0 &&
+    typeof v.title === "string" &&
+    v.title.length > 0 &&
+    typeof v.artist === "string"
+  );
+}
+
+/**
+ * Build the first persisted encounter map from the eight journey songs.
+ *
+ * Strict: exactly the canonical 1..8 keys, no extras, every Song valid and
+ * convertible to a TrackRef. Anything less returns `undefined` — a partial map
+ * must never be persisted (4.6.5 / ADR-05).
+ *
+ * Age is always `unknown` (never derived); one track per stage; no story or
+ * emotion is invented.
+ */
+export function bootstrapEncountersFromSongs(
+  songs: Record<number, Song> | null | undefined,
+): EncounterMap | undefined {
+  if (!songs || typeof songs !== "object") return undefined;
+
+  const keys = Object.keys(songs);
+  if (keys.length !== CANONICAL_STAGE_IDS.length) return undefined;
+
+  const ids = keys.map((key) => canonicalStageId(key));
+  if (ids.some((id) => id === null)) return undefined;
+
+  const idSet = new Set(ids as number[]);
+  if (idSet.size !== CANONICAL_STAGE_IDS.length) return undefined;
+  if (!CANONICAL_STAGE_IDS.every((id) => idSet.has(id))) return undefined;
+
+  const encounters: EncounterMap = {};
+  for (const id of CANONICAL_STAGE_IDS) {
+    const song: Song | undefined = songs[id];
+    if (!isSongShapeValid(song)) return undefined;
+    const track = trackRefFromSong(song);
+    if (!track) return undefined;
+    encounters[id] = [
+      {
+        id: `stage-${id}-0`,
+        stageQuestionId: id,
+        age: { kind: "unknown" },
+        tracks: [track],
+      },
+    ];
+  }
+  return encounters;
+}
+
+function sameTrackIdentity(a: TrackRef, b: TrackRef): boolean {
+  return a.provider === b.provider && a.providerId === b.providerId;
+}
+
+export type StageTrackPlan = {
+  encounters: MusicEncounter[];
+  diagnostics: EncounterDiagnostic[];
+};
+
+/**
+ * Reconcile one stage after a song change without deleting any data.
+ *
+ * - Identity match → replace that track only; age/story/emotion and every other
+ *   track/encounter are preserved.
+ * - Single-track stage → safe to replace even when the previous song is unknown.
+ * - Multi-track/multi-encounter with no usable previous identity → append the
+ *   new track only if it is not already present. The canonical mirror
+ *   representative is intentionally NOT chosen here (7.5 owns that).
+ */
+export function reconcileStageTracks(
+  stageEncounters: readonly MusicEncounter[],
+  previousSong: Song | null | undefined,
+  nextSong: Song,
+  stageQuestionId: number,
+): StageTrackPlan {
+  const nextTrack = trackRefFromSong(nextSong);
+  if (!nextTrack) {
+    return {
+      encounters: [...stageEncounters],
+      diagnostics: [{ code: "invalid-next-song", stageQuestionId }],
+    };
+  }
+
+  const previousTrack = previousSong ? trackRefFromSong(previousSong) : null;
+  const diagnostics: EncounterDiagnostic[] = [];
+
+  // Unchanged identity (StrictMode / redundant save): no-op.
+  if (previousTrack && sameTrackIdentity(previousTrack, nextTrack)) {
+    return { encounters: [...stageEncounters], diagnostics: [] };
+  }
+
+  // A cleared stage (or a fresh one) gets one honest bootstrap encounter.
+  if (stageEncounters.length === 0) {
+    return {
+      encounters: [
+        {
+          id: `stage-${stageQuestionId}-0`,
+          stageQuestionId,
+          age: { kind: "unknown" },
+          tracks: [nextTrack],
+        },
+      ],
+      diagnostics: [],
+    };
+  }
+
+  if (!previousTrack) {
+    diagnostics.push({ code: "previous-song-missing", stageQuestionId });
+  } else {
+    for (let encounterIndex = 0; encounterIndex < stageEncounters.length; encounterIndex++) {
+      const encounter = stageEncounters[encounterIndex];
+      const trackIndex = encounter.tracks.findIndex((track) =>
+        sameTrackIdentity(track, previousTrack),
+      );
+      if (trackIndex !== -1) {
+        const nextAlreadyPresent = stageEncounters.some((candidate) =>
+          candidate.tracks.some((track) => sameTrackIdentity(track, nextTrack)),
+        );
+        if (nextAlreadyPresent) {
+          diagnostics.push({ code: "mirror-representative-ambiguous", stageQuestionId });
+          return { encounters: [...stageEncounters], diagnostics };
+        }
+        const tracks = encounter.tracks.slice();
+        tracks[trackIndex] = nextTrack;
+        const encounters = stageEncounters.slice();
+        encounters[encounterIndex] = { ...encounter, tracks };
+        return { encounters, diagnostics };
+      }
+    }
+    diagnostics.push({ code: "previous-track-not-found", stageQuestionId });
+  }
+
+  // One track in one encounter: replacement is unambiguous even without the
+  // previous identity.
+  if (stageEncounters.length === 1 && stageEncounters[0].tracks.length === 1) {
+    return {
+      encounters: [{ ...stageEncounters[0], tracks: [nextTrack] }],
+      diagnostics,
+    };
+  }
+
+  const alreadyPresent = stageEncounters.some((encounter) =>
+    encounter.tracks.some((track) => sameTrackIdentity(track, nextTrack)),
+  );
+  if (alreadyPresent) {
+    diagnostics.push({ code: "mirror-representative-ambiguous", stageQuestionId });
+    return { encounters: [...stageEncounters], diagnostics };
+  }
+
+  const first = stageEncounters[0];
+  const rest = stageEncounters.slice(1);
+  const appended: MusicEncounter = { ...first, tracks: [...first.tracks, nextTrack] };
+  diagnostics.push(
+    { code: "mirror-track-appended", stageQuestionId },
+    { code: "mirror-representative-ambiguous", stageQuestionId },
+  );
+  return { encounters: [appended, ...rest], diagnostics };
+}
+
+export type EncounterWritePlan = {
+  encounters: EncounterMap | undefined;
+  diagnostics: EncounterDiagnostic[];
+};
+
+function sameSongIdentity(a: Song | undefined, b: Song | undefined): boolean {
+  return !!a && !!b && a.provider === b.provider && a.providerId === b.providerId;
+}
+
+/**
+ * Decide what (if anything) to persist for the encounter map.
+ *
+ * - No existing map: nothing until all eight canonical stages hold valid songs.
+ * - Existing map: never delete a stage/encounter/track; `{}` and `[]` stay
+ *   explicit clears; missing canonical stages are filled from valid songs;
+ *   changed stages are reconciled stage-locally.
+ */
+export function planEncountersWrite(
+  existing: EncounterMap | undefined,
+  previousSongs: Record<number, Song> | null | undefined,
+  songs: Record<number, Song> | null | undefined,
+): EncounterWritePlan {
+  const songMap = songs && typeof songs === "object" ? songs : {};
+  const previousMap = previousSongs && typeof previousSongs === "object" ? previousSongs : {};
+
+  if (existing === undefined) {
+    if (Object.keys(songMap).length === 0) {
+      return { encounters: undefined, diagnostics: [] };
+    }
+    const bootstrap = bootstrapEncountersFromSongs(songMap);
+    if (bootstrap) return { encounters: bootstrap, diagnostics: [] };
+    return {
+      encounters: undefined,
+      diagnostics: [{ code: "bootstrap-incomplete" }],
+    };
+  }
+
+  const next: EncounterMap = { ...existing };
+  const diagnostics: EncounterDiagnostic[] = [];
+  const existingIsEmptyClear = Object.keys(existing).length === 0;
+
+  for (const id of CANONICAL_STAGE_IDS) {
+    const song: Song | undefined = songMap[id];
+    if (!song) continue; // no song → preserve the existing stage
+
+    const previous: Song | undefined = previousMap[id];
+    const changed = previous !== undefined && !sameSongIdentity(previous, song);
+    const stage = next[id];
+
+    // `{}` is an explicit clear; only a listener-driven song change may reopen
+    // a single stage.
+    if (existingIsEmptyClear && !changed) continue;
+
+    if (!isSongShapeValid(song)) {
+      if (stage === undefined || changed) {
+        diagnostics.push({ code: "invalid-next-song", stageQuestionId: id });
+      }
+      continue;
+    }
+    const track = trackRefFromSong(song);
+    if (!track) {
+      if (stage === undefined || changed) {
+        diagnostics.push({ code: "invalid-next-song", stageQuestionId: id });
+      }
+      continue;
+    }
+
+    if (stage === undefined) {
+      next[id] = [
+        {
+          id: `stage-${id}-0`,
+          stageQuestionId: id,
+          age: { kind: "unknown" },
+          tracks: [track],
+        },
+      ];
+      continue;
+    }
+
+    // Stage-level explicit clear: only a real song change reopens it.
+    if (stage.length === 0) {
+      if (changed) {
+        next[id] = [
+          {
+            id: `stage-${id}-0`,
+            stageQuestionId: id,
+            age: { kind: "unknown" },
+            tracks: [track],
+          },
+        ];
+      }
+      continue;
+    }
+
+    if (!changed) {
+      // With no previous identity we still must not silently leave a new song
+      // out of a stage that does not already contain it.
+      const stageHasSong =
+        stage?.some((encounter) =>
+          encounter.tracks.some((item) => sameTrackIdentity(item, track)),
+        ) ?? false;
+      if (previous !== undefined || stageHasSong) continue;
+    }
+
+    const stagePlan = reconcileStageTracks(stage, previous, song, id);
+    next[id] = stagePlan.encounters;
+    diagnostics.push(...stagePlan.diagnostics);
+  }
+
+  return { encounters: next, diagnostics };
+}
+
+export type JourneyMirrorPlan = {
+  songs: Record<number, Song>;
+  encounters: EncounterMap | undefined;
+  diagnostics: EncounterDiagnostic[];
+};
+
+/**
+ * Keep the legacy `songs` mirror consistent with the canonical encounter map.
+ *
+ * - `undefined` / `null` encounters are a legacy record. With
+ *   `backfillLegacy`, the present songs are converted once into encounters;
+ *   stages without a song are never invented. Without it, nothing is written
+ *   (the 7.4 new-journey bootstrap gate stays in charge).
+ * - `{}` is an explicit clear of every stage: the mirror is emptied too.
+ * - `{ qid: [] }` clears that stage and removes its legacy mirror song.
+ * - A non-empty stage must contain the `songs[qid]` identity. The matching
+ *   track is refreshed from the full `Song`; an absent identity is appended
+ *   without deleting any other track or encounter.
+ *
+ * The full `Song` object is preserved as-is; it is never reconstructed from a
+ * `TrackRef`. Running this twice produces the same data (no new tracks).
+ */
+export function reconcileSongsMirror(
+  songs: Record<number, Song> | null | undefined,
+  encounters: EncounterMap | null | undefined,
+  options: {
+    backfillLegacy?: boolean;
+    /**
+     * When a stage still contains its known previous song, the 7.4 write
+     * planner owns replacement of that track. Supplying the previous map lets
+     * the mirror ensure the current identity first only when the previous one
+     * is absent, so a lone unrelated track is never deleted as an
+     * "unambiguous" replacement.
+     */
+    previousSongs?: Record<number, Song> | null;
+  } = {},
+): JourneyMirrorPlan {
+  const sourceSongs: Record<number, Song> = songs && typeof songs === "object" ? songs : {};
+  const previousSongs =
+    options.previousSongs && typeof options.previousSongs === "object"
+      ? options.previousSongs
+      : null;
+
+  if (encounters === undefined || encounters === null) {
+    if (!options.backfillLegacy) {
+      return { songs: sourceSongs, encounters: undefined, diagnostics: [] };
+    }
+    const backfilled = synthesizeEncountersFromSongs(sourceSongs);
+    // Never write a blind `{}`: no songs means no backfill payload at all.
+    if (Object.keys(backfilled).length === 0) {
+      return { songs: sourceSongs, encounters: undefined, diagnostics: [] };
+    }
+    return { songs: sourceSongs, encounters: backfilled, diagnostics: [] };
+  }
+
+  if (Object.keys(encounters).length === 0) {
+    // Explicit `{}` means every stage was cleared. Keep the same reference when
+    // the mirror is already empty so callers do not re-render needlessly.
+    const clearedSongs = Object.keys(sourceSongs).length === 0 ? sourceSongs : {};
+    return { songs: clearedSongs, encounters: {}, diagnostics: [] };
+  }
+
+  let nextSongs = sourceSongs;
+  let nextEncounters = encounters;
+  const diagnostics: EncounterDiagnostic[] = [];
+
+  const clearSong = (id: number) => {
+    if (!(id in nextSongs)) return;
+    if (nextSongs === sourceSongs) nextSongs = { ...sourceSongs };
+    delete nextSongs[id];
+  };
+
+  const setStage = (id: number, stage: MusicEncounter[]) => {
+    if (nextEncounters === encounters) nextEncounters = { ...encounters };
+    nextEncounters[id] = stage;
+  };
+
+  for (const id of CANONICAL_STAGE_IDS) {
+    const stage = encounters[id];
+    // Missing stage = not canonical data yet; never invent one here. The 7.4
+    // write planner owns filling a missing stage from an existing song.
+    if (!stage) continue;
+
+    if (stage.length === 0) {
+      clearSong(id);
+      continue;
+    }
+
+    const song = sourceSongs[id];
+    // No legacy representative: preserve the canonical encounters untouched.
+    if (!song) continue;
+
+    // Known previous identity that is actually in this stage: the 7.4 planner
+    // will replace that track. Doing it here first would make the new identity
+    // "already present" and block the intended replacement. If the previous
+    // identity is absent, append instead so the planner cannot delete an
+    // unrelated lone track as an "unambiguous" replacement.
+    const previousSong = previousSongs?.[id];
+    const previousTrack = previousSong ? trackRefFromSong(previousSong) : null;
+    const previousPresent =
+      previousTrack !== null &&
+      stage.some((encounter) =>
+        encounter.tracks.some((item) => sameTrackIdentity(item, previousTrack)),
+      );
+    if (previousPresent) continue;
+
+    const track = trackRefFromSong(song);
+    if (!track) {
+      diagnostics.push({ code: "invalid-next-song", stageQuestionId: id });
+      continue;
+    }
+
+    let found = false;
+    for (let encounterIndex = 0; encounterIndex < stage.length; encounterIndex++) {
+      const encounter = stage[encounterIndex];
+      const trackIndex = encounter.tracks.findIndex((item) => sameTrackIdentity(item, track));
+      if (trackIndex === -1) continue;
+
+      found = true;
+      const tracks = encounter.tracks.slice();
+      // Refresh metadata from the full Song; identity and every other track stay.
+      tracks[trackIndex] = track;
+      const encountersForStage = stage.slice();
+      encountersForStage[encounterIndex] = { ...encounter, tracks };
+      setStage(id, encountersForStage);
+      break;
+    }
+
+    if (!found) {
+      // Append losslessly. The representative is the identity above, never the
+      // first encounter/track, so nothing existing is replaced or deleted.
+      const first = stage[0];
+      const appended: MusicEncounter = { ...first, tracks: [...first.tracks, track] };
+      setStage(id, [appended, ...stage.slice(1)]);
+      diagnostics.push(
+        { code: "mirror-track-appended", stageQuestionId: id },
+        { code: "mirror-representative-ambiguous", stageQuestionId: id },
+      );
+    }
+  }
+
+  return { songs: nextSongs, encounters: nextEncounters, diagnostics };
+}
+
+/** Per-stage metadata stored in `journeys.encounters_meta` (migration 0006). */
+export type EncounterStageMeta = {
+  origin?: string;
+  state?: string;
+  sourceKey?: string;
+  sourceTrack?: TrackRef;
+  /** Client-owned stage timestamp used for merge ordering. */
+  updatedAt?: string;
+  /** Server-owned stage revision. Read-only for merge ordering. */
+  rev?: number;
+  /** Server-owned audit timestamp. Never used for ordering. */
+  appliedAt?: string;
+};
+
+export type EncounterMetaMap = Record<number, EncounterStageMeta>;
+
+export type EncounterConflictReason = "updatedAt" | "revision" | "canonical-json" | "map-clear";
+
+/**
+ * A losing stage snapshot. `encounters` is the complete `MusicEncounter[]`
+ * (all tracks, age, story, emotion); `meta` is its complete stage metadata.
+ */
+export type EncounterConflictRecord = {
+  stageQuestionId: number;
+  encounters: MusicEncounter[];
+  meta: EncounterStageMeta;
+  loser: "local" | "remote";
+  winner: "local" | "remote";
+  reason: EncounterConflictReason;
+  /** Audit only; never used to decide a winner. */
+  capturedAt: string;
+};
+
+export type EncounterConflictMap = Record<string, EncounterConflictRecord[]>;
+
+export type EncounterMergeState = {
+  encounters?: EncounterMap | null;
+  meta?: EncounterMetaMap | null;
+  conflicts?: EncounterConflictMap | null;
+};
+
+export type EncounterMergeWinner = "local" | "remote" | "same";
+
+export type EncounterMergeResult = {
+  encounters: EncounterMap | undefined;
+  meta: EncounterMetaMap;
+  conflicts: EncounterConflictMap;
+  /** Winner per stage present in the merged map. */
+  winners: Record<number, EncounterMergeWinner>;
+  diagnostics: EncounterDiagnostic[];
+};
+
+/** Stable JSON: object keys sorted recursively, array order preserved. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const parts: string[] = [];
+    for (const key of Object.keys(record).sort()) {
+      if (record[key] === undefined) continue;
+      parts.push(`${JSON.stringify(key)}:${canonicalJson(record[key])}`);
+    }
+    return `{${parts.join(",")}}`;
+  }
+  const encoded = JSON.stringify(value);
+  return encoded === undefined ? "null" : encoded;
+}
+
+function normalizeStageMeta(value: unknown): EncounterStageMeta {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const v = value as Record<string, unknown>;
+  const meta: EncounterStageMeta = {};
+  if (isNonEmptyString(v.origin)) meta.origin = v.origin;
+  if (isNonEmptyString(v.state)) meta.state = v.state;
+  if (isNonEmptyString(v.sourceKey)) meta.sourceKey = v.sourceKey;
+  if (isValidTrackRef(v.sourceTrack)) meta.sourceTrack = normalizeTrackRef(v.sourceTrack);
+  if (isNonEmptyString(v.updatedAt)) meta.updatedAt = v.updatedAt;
+  if (typeof v.rev === "number" && Number.isInteger(v.rev) && v.rev >= 0) meta.rev = v.rev;
+  if (isNonEmptyString(v.appliedAt)) meta.appliedAt = v.appliedAt;
+  return meta;
+}
+
+/** Validate and normalize an `encounters_meta` payload; invalid entries are ignored. */
+export function normalizeEncounterMeta(raw: unknown): EncounterMetaMap {
+  const out: EncounterMetaMap = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const id = canonicalStageId(key);
+    if (id === null) continue;
+    const meta = normalizeStageMeta(value);
+    if (Object.keys(meta).length > 0) out[id] = meta;
+  }
+  return out;
+}
+
+const CONFLICT_REASONS: readonly EncounterConflictReason[] = [
+  "updatedAt",
+  "revision",
+  "canonical-json",
+  "map-clear",
+];
+
+/** Validate and normalize an `encounters_conflicts` payload; invalid records are ignored. */
+export function normalizeEncounterConflicts(raw: unknown): EncounterConflictMap {
+  const out: EncounterConflictMap = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const id = canonicalStageId(key);
+    if (id === null || !Array.isArray(value)) continue;
+    const records: EncounterConflictRecord[] = [];
+
+    for (const rawRecord of value) {
+      if (!rawRecord || typeof rawRecord !== "object" || Array.isArray(rawRecord)) continue;
+      const record = rawRecord as Record<string, unknown>;
+      if (!Array.isArray(record.encounters)) continue;
+      const normalized = normalizeEncounters({ [key]: record.encounters });
+      const encounters = normalized.encounters[id] ?? [];
+      if (encounters.length === 0 && record.encounters.length > 0) continue;
+
+      const loser = record.loser === "local" || record.loser === "remote" ? record.loser : null;
+      const winner = record.winner === "local" || record.winner === "remote" ? record.winner : null;
+      const reason = CONFLICT_REASONS.includes(record.reason as EncounterConflictReason)
+        ? (record.reason as EncounterConflictReason)
+        : null;
+      if (!loser || !winner || !reason) continue;
+
+      records.push({
+        stageQuestionId: id,
+        encounters,
+        meta: normalizeStageMeta(record.meta),
+        loser,
+        winner,
+        reason,
+        capturedAt: typeof record.capturedAt === "string" ? record.capturedAt : "",
+      });
+    }
+
+    if (records.length > 0) out[key] = records;
+  }
+  return out;
+}
+
+function stageUpdatedAtMs(meta: EncounterStageMeta | undefined): number {
+  const raw = meta?.updatedAt;
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function stageRevision(meta: EncounterStageMeta | undefined): number {
+  return typeof meta?.rev === "number" && Number.isInteger(meta.rev) && meta.rev >= 0
+    ? meta.rev
+    : 0;
+}
+
+function pickNewerMeta(
+  local: EncounterStageMeta | undefined,
+  remote: EncounterStageMeta | undefined,
+): EncounterStageMeta | undefined {
+  if (!local) return remote;
+  if (!remote) return local;
+  const localTime = stageUpdatedAtMs(local);
+  const remoteTime = stageUpdatedAtMs(remote);
+  if (localTime !== remoteTime) return localTime > remoteTime ? local : remote;
+  const localRev = stageRevision(local);
+  const remoteRev = stageRevision(remote);
+  if (localRev !== remoteRev) return localRev > remoteRev ? local : remote;
+  return canonicalJson(local) >= canonicalJson(remote) ? local : remote;
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function conflictKey(record: EncounterConflictRecord): string {
+  return canonicalJson({
+    stageQuestionId: record.stageQuestionId,
+    encounters: record.encounters,
+    meta: record.meta,
+    loser: record.loser,
+    winner: record.winner,
+    reason: record.reason,
+  });
+}
+
+function mergeConflictMaps(
+  local: EncounterConflictMap,
+  remote: EncounterConflictMap,
+): EncounterConflictMap {
+  const out: EncounterConflictMap = {};
+  const seen = new Set<string>();
+  const keys = new Set([...Object.keys(local), ...Object.keys(remote)]);
+
+  for (const key of keys) {
+    const kept: EncounterConflictRecord[] = [];
+    for (const record of [...(local[key] ?? []), ...(remote[key] ?? [])]) {
+      const id = conflictKey(record);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      kept.push(record);
+    }
+    if (kept.length === 0) continue;
+    kept.sort(
+      (a, b) =>
+        a.stageQuestionId - b.stageQuestionId ||
+        compareStrings(conflictKey(a), conflictKey(b)) ||
+        compareStrings(a.capturedAt, b.capturedAt),
+    );
+    out[key] = kept;
+  }
+  return out;
+}
+
+type StageDecision = {
+  winner: "local" | "remote";
+  reason: EncounterConflictReason;
+};
+
+function decideStage(
+  localStage: MusicEncounter[],
+  localMeta: EncounterStageMeta | undefined,
+  remoteStage: MusicEncounter[],
+  remoteMeta: EncounterStageMeta | undefined,
+): StageDecision {
+  const localTime = stageUpdatedAtMs(localMeta);
+  const remoteTime = stageUpdatedAtMs(remoteMeta);
+  if (localTime !== remoteTime) {
+    return { winner: localTime > remoteTime ? "local" : "remote", reason: "updatedAt" };
+  }
+  const localRev = stageRevision(localMeta);
+  const remoteRev = stageRevision(remoteMeta);
+  if (localRev !== remoteRev) {
+    return { winner: localRev > remoteRev ? "local" : "remote", reason: "revision" };
+  }
+  return {
+    winner:
+      compareStrings(canonicalJson(localStage), canonicalJson(remoteStage)) > 0
+        ? "local"
+        : "remote",
+    reason: "canonical-json",
+  };
+}
+
+function mergeMetaMaps(
+  local: EncounterMetaMap,
+  remote: EncounterMetaMap,
+  winners: Record<number, EncounterMergeWinner>,
+): EncounterMetaMap {
+  const out: EncounterMetaMap = {};
+  const ids = new Set(
+    [...Object.keys(local), ...Object.keys(remote)]
+      .map((key) => Number(key))
+      .filter((id) => Number.isInteger(id) && id >= 1 && id <= 8),
+  );
+  for (const id of ids) out[id] = pickNewerMeta(local[id], remote[id]) ?? {};
+
+  for (const [key, winner] of Object.entries(winners)) {
+    const id = Number(key);
+    const chosen =
+      winner === "local"
+        ? local[id]
+        : winner === "remote"
+          ? remote[id]
+          : pickNewerMeta(local[id], remote[id]);
+    const fallback = chosen ?? local[id] ?? remote[id];
+    if (fallback) out[id] = fallback;
+    else delete out[id];
+  }
+  return out;
+}
+
+/**
+ * Stage-level merge of two encounter snapshots.
+ *
+ * Different stages are preserved from whichever side owns them. A same-stage
+ * conflict is decided by `updatedAt`, then stage `rev`, then canonical JSON.
+ * The loser is appended to `encounters_conflicts` as a complete snapshot.
+ * `appliedAt` is never consulted. Missing stages are not clears; `[]` and `{}`
+ * are the only explicit clear signals.
+ */
+export function mergeEncounterState(
+  local: EncounterMergeState,
+  remote: EncounterMergeState,
+  options: { now?: string } = {},
+): EncounterMergeResult {
+  const now = options.now ?? new Date().toISOString();
+  const localMap = local.encounters ?? undefined;
+  const remoteMap = remote.encounters ?? undefined;
+  const localMeta = local.meta ?? {};
+  const remoteMeta = remote.meta ?? {};
+  const conflicts = mergeConflictMaps(local.conflicts ?? {}, remote.conflicts ?? {});
+  const winners: Record<number, EncounterMergeWinner> = {};
+
+  const addConflict = (
+    id: number,
+    stage: MusicEncounter[],
+    meta: EncounterStageMeta | undefined,
+    loser: "local" | "remote",
+    winner: "local" | "remote",
+    reason: EncounterConflictReason,
+  ) => {
+    const record: EncounterConflictRecord = {
+      stageQuestionId: id,
+      encounters: stage,
+      meta: meta ?? {},
+      loser,
+      winner,
+      reason,
+      capturedAt: now,
+    };
+    const key = String(id);
+    const existing = conflicts[key] ?? [];
+    const idKey = conflictKey(record);
+    if (existing.some((item) => conflictKey(item) === idKey)) return;
+    conflicts[key] = [...existing, record];
+  };
+
+  if (localMap === undefined && remoteMap === undefined) {
+    return {
+      encounters: undefined,
+      meta: mergeMetaMaps(localMeta, remoteMeta, winners),
+      conflicts,
+      winners,
+      diagnostics: [],
+    };
+  }
+
+  if (localMap === undefined) {
+    for (const key of Object.keys(remoteMap!)) {
+      const id = canonicalStageId(key);
+      if (id !== null) winners[id] = "remote";
+    }
+    return {
+      encounters: remoteMap,
+      meta: mergeMetaMaps(localMeta, remoteMeta, winners),
+      conflicts,
+      winners,
+      diagnostics: [],
+    };
+  }
+
+  if (remoteMap === undefined) {
+    for (const key of Object.keys(localMap)) {
+      const id = canonicalStageId(key);
+      if (id !== null) winners[id] = "local";
+    }
+    return {
+      encounters: localMap,
+      meta: mergeMetaMaps(localMeta, remoteMeta, winners),
+      conflicts,
+      winners,
+      diagnostics: [],
+    };
+  }
+
+  const localClear = Object.keys(localMap).length === 0;
+  const remoteClear = Object.keys(remoteMap).length === 0;
+
+  if (localClear || remoteClear) {
+    if (!(localClear && remoteClear)) {
+      const losingMap = localClear ? remoteMap : localMap;
+      const losingMeta = localClear ? remoteMeta : localMeta;
+      const loser: "local" | "remote" = localClear ? "remote" : "local";
+      const winner: "local" | "remote" = localClear ? "local" : "remote";
+      for (const [key, stage] of Object.entries(losingMap)) {
+        const id = canonicalStageId(key);
+        if (id === null) continue;
+        addConflict(id, stage, losingMeta[id], loser, winner, "map-clear");
+      }
+    }
+    return {
+      encounters: {},
+      meta: mergeMetaMaps(localMeta, remoteMeta, winners),
+      conflicts,
+      winners,
+      diagnostics: [],
+    };
+  }
+
+  const merged: EncounterMap = {};
+  for (const id of CANONICAL_STAGE_IDS) {
+    const localStage = localMap[id];
+    const remoteStage = remoteMap[id];
+
+    if (!localStage && !remoteStage) continue;
+    if (!localStage) {
+      merged[id] = remoteStage!;
+      winners[id] = "remote";
+      continue;
+    }
+    if (!remoteStage) {
+      merged[id] = localStage;
+      winners[id] = "local";
+      continue;
+    }
+
+    if (canonicalJson(localStage) === canonicalJson(remoteStage)) {
+      merged[id] = localStage;
+      winners[id] = "same";
+      continue;
+    }
+
+    const decision = decideStage(localStage, localMeta[id], remoteStage, remoteMeta[id]);
+    merged[id] = decision.winner === "local" ? localStage : remoteStage;
+    winners[id] = decision.winner;
+    const loser: "local" | "remote" = decision.winner === "local" ? "remote" : "local";
+    addConflict(
+      id,
+      loser === "local" ? localStage : remoteStage,
+      loser === "local" ? localMeta[id] : remoteMeta[id],
+      loser,
+      decision.winner,
+      decision.reason,
+    );
+  }
+
+  return {
+    encounters: merged,
+    meta: mergeMetaMaps(localMeta, remoteMeta, winners),
+    conflicts,
+    winners,
+    diagnostics: [],
   };
 }

@@ -14,14 +14,16 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { buildLifeCards } from "@/lib/soundmap/lifeCards";
-import type { JourneyProgress } from "@/lib/journey-storage";
+import { loadJourney, type JourneyProgress } from "@/lib/journey-storage";
 import type { Song } from "@/lib/song/types";
 import { resolveBackdrop, backdropUrlByRef } from "@/lib/visual/backdropRegistry";
 import {
   composePosterModel,
   type LifePosterModel,
+  type LifePosterModelV3,
   type PosterEntry,
 } from "@/lib/poster/posterModel";
+import { buildDevPosterV3 } from "@/lib/poster/devPosterData";
 import { composePosterLayout } from "@/lib/poster/posterLayout";
 import {
   buildPosterDrawPlan,
@@ -108,6 +110,21 @@ const SAMPLE_LORE = [
   "From far above, the earth kept its slow tempo.",
 ];
 
+function sampleSongMap(count: number, stress: boolean): Record<number, Song> {
+  const source = stress ? STRESS_SONGS : SAMPLE_SONGS;
+  const n = Math.max(0, Math.min(count, source.length));
+  const songs: Record<number, Song> = {};
+  for (let i = 0; i < n; i++) songs[i + 1] = source[i];
+  return songs;
+}
+
+function sampleLoreLines(count: number): Record<number, string> {
+  const n = Math.max(0, Math.min(count, SAMPLE_LORE.length));
+  const lore: Record<number, string> = {};
+  for (let i = 0; i < n; i++) lore[i] = SAMPLE_LORE[i];
+  return lore;
+}
+
 function sampleModel(
   count: number,
   includeEmptyStages: boolean,
@@ -116,12 +133,8 @@ function sampleModel(
 ): LifePosterModel {
   const source = stress ? STRESS_SONGS : SAMPLE_SONGS;
   const n = Math.max(0, Math.min(count, source.length));
-  const songs: Record<number, Song> = {};
-  const loreLines: Record<number, string> = {};
-  for (let i = 0; i < n; i++) {
-    songs[i + 1] = source[i];
-    loreLines[i] = SAMPLE_LORE[i];
-  }
+  const songs = sampleSongMap(count, stress);
+  const loreLines = sampleLoreLines(count);
   const progress: JourneyProgress = { current: n + 1, answers: {}, songs };
   const model = composePosterModel({
     progress,
@@ -150,17 +163,32 @@ function sampleModel(
 
 /** Backdrop resolver: the EXISTING decade-aware registry, no new mapping. */
 function backdropAssets(strictEra: boolean): PosterAssets {
+  const resolve = (input: Pick<PosterEntry, "mood" | "genre" | "decade" | "releaseYear">) => {
+    const resolution = resolveBackdrop({
+      mood: input.mood,
+      genre: input.genre,
+      decade: input.decade,
+      releaseYear: input.releaseYear,
+    });
+    if (!backdropAllowed(input, resolution, strictEra)) return null;
+    const url = backdropUrlByRef(resolution.assetRef);
+    return url ? { src: url } : null;
+  };
+
   return {
-    backdropFor: (entry: PosterEntry) => {
-      const resolution = resolveBackdrop({
-        mood: entry.mood,
-        genre: entry.genre,
-        decade: entry.decade,
-        releaseYear: entry.releaseYear,
+    backdropFor: (entry: PosterEntry) => resolve(entry),
+    backdropForStage: (stage) => {
+      // No known release year → no era claim and no stock 1980s fallback.
+      const track = stage.encounters
+        .flatMap((encounter) => encounter.tracks)
+        .find((candidate) => candidate.releaseYear !== null);
+      if (!track) return null;
+      return resolve({
+        mood: track.mood,
+        genre: track.genre,
+        decade: track.decade,
+        releaseYear: track.releaseYear,
       });
-      if (!backdropAllowed(entry, resolution, strictEra)) return null;
-      const url = backdropUrlByRef(resolution.assetRef);
-      return url ? { src: url } : null;
     },
   };
 }
@@ -178,7 +206,7 @@ function browserLoadImage(): LoadPosterImage {
 
 function PosterPreview() {
   const params = new URLSearchParams(window.location.search);
-  const requested = Number(params.get("n"));
+  const requested = params.has("n") ? Number(params.get("n")) : 8;
   const count = Number.isFinite(requested) ? requested : 8;
   // A3 — portal grid is opt-in: `?layout=portal`. It implies the eight fixed
   // life stages (`?stages=0` still shows the grid, but with gaps).
@@ -194,14 +222,43 @@ function PosterPreview() {
   // Inspection-only zoom (1..3). CSS scaling of the same 2048×3072 canvas.
   const zoom = Math.min(3, Math.max(1, Number(params.get("zoom")) || 1));
 
-  const model = useMemo(
-    () => sampleModel(count, includeEmptyStages, locale, stress),
-    [count, includeEmptyStages, locale, stress],
+  // V3 is the default dev surface. `?legacy=1` keeps the old v1/v2 preview.
+  const legacy = params.get("legacy") === "1";
+  const savedJourney = useMemo(() => loadJourney(), []);
+  const sampleSongs = useMemo(() => sampleSongMap(count, stress), [count, stress]);
+  const sampleLore = useMemo(() => sampleLoreLines(count), [count]);
+
+  const v3Model: LifePosterModelV3 = useMemo(
+    () =>
+      buildDevPosterV3({
+        journey: savedJourney,
+        sampleSongs,
+        locale,
+        sampleLoreLines: sampleLore,
+        sampleBirthYear: 1980,
+      }),
+    [savedJourney, sampleSongs, locale, sampleLore],
   );
-  const layout = useMemo(
-    () => composePosterLayout(model, { layout: portal ? "portal-grid" : "auto" }),
-    [model, portal],
-  );
+
+  const legacyModel = useMemo(() => {
+    if (!savedJourney) return sampleModel(count, includeEmptyStages, locale, stress);
+    // A real journey is never padded with sample entries.
+    return composePosterModel({
+      progress: savedJourney,
+      cards: buildLifeCards({ locale }),
+      birthYear: null,
+      language: locale,
+      includeEmptyStages,
+    });
+  }, [savedJourney, count, includeEmptyStages, locale, stress]);
+
+  const model = legacy ? legacyModel : v3Model;
+  // P5 is the default V3 surface; `?layout=stage-grid` keeps the 7.8 preview.
+  const stageGrid = params.get("layout") === "stage-grid";
+  const layout = useMemo(() => {
+    if (legacy) return composePosterLayout(model, { layout: portal ? "portal-grid" : "auto" });
+    return composePosterLayout(model, { layout: stageGrid ? "auto" : "p5-main" });
+  }, [model, legacy, portal, stageGrid]);
 
   // A3 — real font metrics for line breaking. Built once fonts are ready; until
   // then the plan falls back to the deterministic character budget.
@@ -286,7 +343,7 @@ function PosterPreview() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `life-poster-${count}.png`;
+      a.download = `life-poster-${model.version}.png`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -294,19 +351,25 @@ function PosterPreview() {
     }
   };
 
+  const entryCount =
+    "entries" in model
+      ? model.entries.length
+      : model.stages.reduce((count, stage) => count + stage.encounters.length, 0);
+
   return (
     <div style={{ minHeight: "100vh", background: "#0c0618", color: "#f5f0ff", padding: 24 }}>
       <h1 style={{ font: "600 20px Inter, sans-serif", marginBottom: 8 }}>
-        Poster preview — {layout.variant} ({model.entries.length} entries) · textures{" "}
+        Poster preview — {model.version} · {layout.variant} ({entryCount} encounters) · textures{" "}
         {textures ? "on" : "off"} · frame {frame ? "on" : "off"} · strict era{" "}
         {strictEra ? "on" : "off"} · metrics {measure ? "measured" : "budget"} · lang {locale} · TR
         glyphs {fontCheck}
       </h1>
       <p style={{ font: "400 14px Inter, sans-serif", opacity: 0.7, marginBottom: 16 }}>
-        Dev-only. Try <code>?n=0</code>, <code>?n=1</code>, <code>?n=3</code>, <code>?n=8</code>,{" "}
-        <code>?n=12</code>; add <code>&amp;texture=0&amp;frame=0</code> for the pre-A1 baseline. A3
-        portal grid: <code>?layout=portal&amp;n=8</code>, plus <code>&amp;strictEra=1</code> or{" "}
-        <code>&amp;stages=0</code>.
+        Dev-only. V3 uses the saved journey when present; sample songs appear only when no journey
+        is saved. Try <code>?n=0</code>, <code>?n=1</code>, <code>?n=8</code> for the demo, or{" "}
+        <code>?legacy=1</code> for the old v1/v2 preview. Add{" "}
+        <code>&amp;texture=0&amp;frame=0</code> for the pre-A1 baseline; old portal grid:{" "}
+        <code>?legacy=1&amp;layout=portal&amp;n=8</code>.
       </p>
       <button
         type="button"

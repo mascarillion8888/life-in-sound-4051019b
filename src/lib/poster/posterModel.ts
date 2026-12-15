@@ -19,7 +19,9 @@
  */
 import { stableHash } from "../ai/personalityScoring";
 import { isPeriod, type Period } from "../art/listenerPeriod";
+import type { EncounterDiagnostic, MusicEncounter, TrackRef } from "../encounters";
 import type { JourneyProgress } from "../journey-storage";
+import type { Coverage, JourneyContract, TimelineEntry } from "../journeyContract";
 import type { LifeCard } from "../soundmap/lifeCards";
 import type { Song } from "../song/types";
 import { normalizeGenre } from "../visual/assetRegistry";
@@ -110,6 +112,147 @@ export type ComposePosterInput = {
    */
   includeEmptyStages?: boolean;
 };
+
+/** V3 — canonical multi-encounter / multi-track poster model. */
+export const POSTER_MODEL_VERSION_V3 = "poster-v3";
+
+/** A track as carried by a V3 encounter. Every TrackRef field is preserved. */
+export type PosterTrackV3 = {
+  provider: Song["provider"];
+  providerId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  artworkUrl: string | null;
+  releaseYear: number | null;
+  isrc: string | null;
+  verified: boolean;
+  /** Listener-chosen period; never derived from releaseYear or encounter age. */
+  period: Period | null;
+  genre: string | null;
+  mood: string | null;
+  /** Derived from releaseYear only; null when the year is unknown. */
+  decade: Decade | null;
+};
+
+/** One encounter inside a stage. Age/story/emotion stay encounter-level. */
+export type PosterEncounterV3 = {
+  id: string;
+  stageQuestionId: number;
+  age: MusicEncounter["age"];
+  story: string | null;
+  emotion: string | null;
+  tracks: PosterTrackV3[];
+};
+
+/** One of the eight stages. Empty stages remain present with no encounters. */
+export type PosterStageV3 = {
+  cardIndex: number;
+  questionId: number;
+  stageTitle: string;
+  encounters: PosterEncounterV3[];
+  /** AI lore is separate from the user's encounter story. */
+  loreLine: string | null;
+  loreProvenance: "ai" | null;
+};
+
+/**
+ * V3 model. `timeline` is the JourneyContract chronology, copied verbatim so
+ * the renderer never re-sorts or invents an encounter order.
+ */
+export type LifePosterModelV3 = {
+  id: string;
+  version: typeof POSTER_MODEL_VERSION_V3;
+  outputSize: PosterOutputSize;
+  stages: PosterStageV3[];
+  timeline: TimelineEntry[];
+  coverage: Coverage;
+  diagnostics: EncounterDiagnostic[];
+  generatedFromLanguage: string;
+  birthYear: number | null;
+};
+
+export type ComposePosterModelV3Input = {
+  /** Derived read model — never persisted. */
+  contract: JourneyContract;
+  /** Optional AI lore per card index; separate from encounter.story. */
+  loreLines?: Record<number, string | null | undefined>;
+  birthYear?: number | null;
+  language?: string;
+};
+
+function clonePosterTrackV3(track: TrackRef): PosterTrackV3 {
+  const releaseYear = finiteOrNull(track.releaseYear);
+  return {
+    provider: track.provider,
+    providerId: track.providerId,
+    title: track.title,
+    artist: track.artist,
+    album: track.album ?? null,
+    artworkUrl: track.artworkUrl ?? null,
+    releaseYear,
+    isrc: track.isrc ?? null,
+    verified: track.verified === true,
+    period: isPeriod(track.period) ? track.period : null,
+    genre: typeof track.genre === "string" ? track.genre : null,
+    mood: typeof track.mood === "string" ? track.mood : null,
+    decade: decadeOf(null, releaseYear),
+  };
+}
+
+function clonePosterEncounterV3(encounter: MusicEncounter): PosterEncounterV3 {
+  return {
+    id: encounter.id,
+    stageQuestionId: encounter.stageQuestionId,
+    age: { ...encounter.age },
+    story:
+      typeof encounter.story === "string" && encounter.story.length > 0 ? encounter.story : null,
+    emotion:
+      typeof encounter.emotion === "string" && encounter.emotion.length > 0
+        ? encounter.emotion
+        : null,
+    tracks: encounter.tracks.map(clonePosterTrackV3),
+  };
+}
+
+export function isPosterModelV3(value: unknown): value is LifePosterModelV3 {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { version?: unknown }).version === POSTER_MODEL_VERSION_V3
+  );
+}
+
+/**
+ * Contract → V3 adapter. Pure and deterministic; the source contract is never
+ * mutated. AI lore is attached to the stage with an explicit provenance field,
+ * never merged into an encounter's user story.
+ */
+export function composePosterModelV3(input: ComposePosterModelV3Input): LifePosterModelV3 {
+  const stages: PosterStageV3[] = input.contract.stages.map((stage) => {
+    const loreLine = trimOrNull(input.loreLines?.[stage.cardIndex]);
+    return {
+      cardIndex: stage.cardIndex,
+      questionId: stage.questionId,
+      stageTitle: stage.stageTitle,
+      encounters: stage.encounters.map(clonePosterEncounterV3),
+      loreLine,
+      loreProvenance: loreLine ? "ai" : null,
+    };
+  });
+
+  const base = {
+    version: "poster-v3" as const,
+    outputSize: POSTER_OUTPUT_SIZE,
+    stages,
+    timeline: input.contract.timeline.map((entry) => ({ ...entry })),
+    coverage: { ...input.contract.coverage },
+    diagnostics: input.contract.diagnostics.map((diagnostic) => ({ ...diagnostic })),
+    generatedFromLanguage: input.language?.trim() || "en",
+    birthYear: finiteOrNull(input.birthYear),
+  };
+  return { id: `poster-${stableHash(JSON.stringify(base)).toString(16)}`, ...base };
+}
 
 /** A model with the user note stripped out — the only shape safe to hand a provider. */
 export type ProviderSafePosterEntry = Omit<PosterEntry, "userNote">;

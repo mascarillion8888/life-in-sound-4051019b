@@ -6,9 +6,8 @@ import { useLanguage } from "@/lib/i18n/LanguageContext";
 import type { Language } from "@/lib/i18n/languages";
 import {
   appendLifeFeedEntry,
-  graduateToLifeFeed,
   isJourneyComplete,
-  loadLifeFeed,
+  loadOrGraduateLifeFeed,
   removeLifeFeedEntry,
   saveLifeFeed,
   updateLifeFeedEntry,
@@ -61,18 +60,10 @@ export function LifeFeedSection({
   const feedRef = useRef<LifeFeedState | null>(null);
   feedRef.current = feed;
 
-  // Load the persisted feed, or graduate a completed journey into a new one.
+  // Load the persisted feed, or graduate a completed journey exactly once.
   useEffect(() => {
-    const stored = loadLifeFeed();
-    if (stored) {
-      setFeed(stored);
-      return;
-    }
-    const graduated = graduateToLifeFeed(journey);
-    if (graduated) {
-      setFeed(graduated);
-      saveLifeFeed(graduated);
-    }
+    const next = loadOrGraduateLifeFeed(journey);
+    if (next) setFeed(next);
   }, [journey]);
 
   useEffect(() => {

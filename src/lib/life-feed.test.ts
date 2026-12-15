@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Song } from "./song/types";
 import { questions } from "./questions";
 import type { JourneyProgress } from "./journey-storage";
+import type { EncounterConflictRecord, MusicEncounter, TrackRef } from "./encounters";
 import {
   appendLifeFeedEntry,
   clearLifeFeed,
@@ -14,6 +15,7 @@ import {
   lifeFeedMemories,
   lifeFeedSongs,
   loadLifeFeed,
+  loadOrGraduateLifeFeed,
   removeLifeFeedEntry,
   saveLifeFeed,
   updateLifeFeedEntry,
@@ -29,6 +31,29 @@ function makeSong(title: string, artist = ""): Song {
     album: null,
     artworkUrl: null,
     isrc: null,
+  };
+}
+
+function makeTrack(title: string, providerId = `id-${title}`): TrackRef {
+  return {
+    provider: "manual",
+    providerId,
+    title,
+    artist: `Artist ${title}`,
+    album: null,
+    artworkUrl: null,
+    releaseYear: null,
+    isrc: null,
+  };
+}
+
+function makeEncounter(over: Partial<MusicEncounter> = {}): MusicEncounter {
+  return {
+    id: "enc-1",
+    stageQuestionId: 1,
+    age: { kind: "unknown" },
+    tracks: [makeTrack("Song 1")],
+    ...over,
   };
 }
 
@@ -199,6 +224,158 @@ describe("groupFeedEntries", () => {
   });
 });
 
+describe("encounter snapshot (7.7)", () => {
+  it("carries canonical encounters with every rich field and track", () => {
+    const progress = completeProgress();
+    const extraTrack = makeTrack("B-side");
+    progress.encounters = {
+      1: [
+        makeEncounter({
+          age: { kind: "exact", value: 12 },
+          story: "the first tape I ever owned",
+          emotion: "wonder",
+          tracks: [makeTrack("Song 1"), extraTrack],
+        }),
+      ],
+      2: [makeEncounter({ id: "enc-2", stageQuestionId: 2, tracks: [makeTrack("Song 2")] })],
+    };
+
+    const state = graduateToLifeFeed(progress);
+
+    expect(state?.baseEncounters?.[1][0].age).toEqual({ kind: "exact", value: 12 });
+    expect(state?.baseEncounters?.[1][0].story).toBe("the first tape I ever owned");
+    expect(state?.baseEncounters?.[1][0].emotion).toBe("wonder");
+    expect(state?.baseEncounters?.[1][0].tracks).toHaveLength(2);
+    expect(state?.baseEncounters?.[1][0].tracks[1].title).toBe("B-side");
+    expect(state?.baseEncounters?.[2][0].tracks[0].title).toBe("Song 2");
+  });
+
+  it("does not mutate the source journey while snapshotting", () => {
+    const progress = completeProgress();
+    progress.encounters = {
+      1: [makeEncounter({ story: "original story", tracks: [makeTrack("Song 1")] })],
+    };
+    const originalStory = progress.encounters[1][0].story;
+    const originalTitle = progress.songs[1].title;
+
+    const state = graduateToLifeFeed(progress)!;
+    state.baseEncounters![1][0].story = "mutated snapshot";
+    state.baseSongs[1].title = "mutated song";
+
+    expect(progress.encounters[1][0].story).toBe(originalStory);
+    expect(progress.songs[1].title).toBe(originalTitle);
+  });
+
+  it("keeps the songs mirror aligned with the canonical encounters", () => {
+    const progress = completeProgress();
+    progress.encounters = {
+      1: [makeEncounter({ tracks: [makeTrack("Song 1")] })],
+      2: [makeEncounter({ id: "enc-2", stageQuestionId: 2, tracks: [makeTrack("Song 2")] })],
+    };
+
+    const state = graduateToLifeFeed(progress)!;
+
+    for (const id of [1, 2]) {
+      const song = state.baseSongs[id];
+      expect(song).toBeDefined();
+      expect(
+        state.baseEncounters![id].some((encounter) =>
+          encounter.tracks.some(
+            (track) => track.provider === song.provider && track.providerId === song.providerId,
+          ),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("preserves an explicit {} clear and does not backfill from songs", () => {
+    const progress = completeProgress();
+    progress.encounters = {};
+
+    const state = graduateToLifeFeed(progress)!;
+
+    expect(state.baseEncounters).toEqual({});
+    expect(state.baseSongs).toEqual({});
+  });
+
+  it("preserves an explicit stage [] clear", () => {
+    const progress = completeProgress();
+    progress.encounters = { 1: [] };
+
+    const state = graduateToLifeFeed(progress)!;
+
+    expect(state.baseEncounters?.[1]).toEqual([]);
+    expect(state.baseSongs[1]).toBeUndefined();
+    expect(state.baseSongs[2]).toBeDefined();
+  });
+
+  it("keeps legacy journeys without encounters on the songs-only path", () => {
+    const progress = completeProgress();
+    const state = graduateToLifeFeed(progress)!;
+
+    expect("baseEncounters" in state).toBe(false);
+    expect(state.baseSongs[1].title).toBe("Song 1");
+  });
+
+  it("never invents an encounter for a missing stage", () => {
+    const progress = completeProgress();
+    progress.encounters = { 1: [makeEncounter()] };
+
+    const state = graduateToLifeFeed(progress)!;
+
+    expect(Object.keys(state.baseEncounters ?? {})).toEqual(["1"]);
+    expect(state.baseEncounters?.[2]).toBeUndefined();
+  });
+
+  it("does not copy losing conflict snapshots into canonical content", () => {
+    const progress = completeProgress();
+    progress.encounters = { 1: [makeEncounter({ story: "winner" })] };
+    const loser: EncounterConflictRecord = {
+      stageQuestionId: 1,
+      encounters: [makeEncounter({ story: "loser" })],
+      meta: {},
+      loser: "remote",
+      winner: "local",
+      reason: "updatedAt",
+      capturedAt: "2026-01-01T00:00:00.000Z",
+    };
+    progress.encounters_conflicts = { 1: [loser] };
+
+    const state = graduateToLifeFeed(progress)!;
+
+    expect("encounters_conflicts" in state).toBe(false);
+    expect(state.baseEncounters?.[1][0].story).toBe("winner");
+    expect(JSON.stringify(state)).not.toContain("loser");
+  });
+
+  it("graduates a journey only once through the idempotent helper", () => {
+    const progress = completeProgress();
+    progress.encounters = { 1: [makeEncounter()] };
+
+    const first = loadOrGraduateLifeFeed(progress);
+    const second = loadOrGraduateLifeFeed(progress);
+
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(second?.createdAt).toBe(first?.createdAt);
+    expect(loadLifeFeed()?.createdAt).toBe(first?.createdAt);
+  });
+
+  it("round-trips base encounters through localStorage", () => {
+    const progress = completeProgress();
+    progress.encounters = {
+      1: [makeEncounter({ story: "persisted story", tracks: [makeTrack("Song 1")] })],
+    };
+    const state = graduateToLifeFeed(progress)!;
+    saveLifeFeed(state);
+
+    const loaded = loadLifeFeed();
+
+    expect(loaded?.baseEncounters?.[1][0].story).toBe("persisted story");
+    expect(loaded?.baseEncounters?.[1][0].tracks).toHaveLength(1);
+  });
+});
+
 describe("persistence", () => {
   it("round-trips through localStorage", () => {
     const base = graduateToLifeFeed(completeProgress());
@@ -246,6 +423,47 @@ describe("persistence", () => {
     const loaded = loadLifeFeed();
     expect(loaded?.entries).toHaveLength(1);
     expect(loaded?.entries[0].id).toBe("ok");
+  });
+
+  it("does not backfill songs on load when encounters is an explicit {} clear", () => {
+    const baseAnswers = Object.fromEntries(questions.map((q) => [q.id, `Song ${q.id}`]));
+    window.localStorage.setItem(
+      LIFE_FEED_STORAGE_KEY,
+      JSON.stringify({
+        baseAnswers,
+        baseSongs: { 1: makeSong("Song 1") },
+        baseEncounters: {},
+        entries: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    const loaded = loadLifeFeed();
+
+    expect(loaded?.baseEncounters).toEqual({});
+    expect(loaded?.baseSongs).toEqual({});
+  });
+
+  it("keeps a stage [] clear on load", () => {
+    const baseAnswers = Object.fromEntries(questions.map((q) => [q.id, `Song ${q.id}`]));
+    window.localStorage.setItem(
+      LIFE_FEED_STORAGE_KEY,
+      JSON.stringify({
+        baseAnswers,
+        baseSongs: { 1: makeSong("Song 1"), 2: makeSong("Song 2") },
+        baseEncounters: { 1: [] },
+        entries: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    const loaded = loadLifeFeed();
+
+    expect(loaded?.baseEncounters?.[1]).toEqual([]);
+    expect(loaded?.baseSongs[1]).toBeUndefined();
+    expect(loaded?.baseSongs[2]).toBeDefined();
   });
 
   it("clearLifeFeed removes only the feed", () => {

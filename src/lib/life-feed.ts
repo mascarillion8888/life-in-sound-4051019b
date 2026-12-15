@@ -16,6 +16,7 @@ import { differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
 import { questions } from "./questions";
 import { stableHash } from "./ai/personalityScoring";
 import type { Song } from "./song/types";
+import { normalizeEncounters, reconcileSongsMirror, type EncounterMap } from "./encounters";
 import { isValidSong, normalizeSong, type JourneyProgress } from "./journey-storage";
 
 export const LIFE_FEED_STORAGE_KEY = "soundmap.life-feed.v1";
@@ -42,6 +43,12 @@ export type LifeFeedState = {
   baseAnswers: Record<number, string>;
   /** The original 8 structured selections, in journey order. */
   baseSongs: Record<number, Song>;
+  /**
+   * Canonical encounter snapshot at graduation (7.7). Absent for legacy feeds
+   * graduated before encounters existed; in that case `baseSongs` is the
+   * fallback and no stages are invented.
+   */
+  baseEncounters?: EncounterMap;
   /** Unrestricted post-journey entries, oldest first. */
   entries: LifeFeedEntry[];
   createdAt: string;
@@ -61,6 +68,19 @@ function newId(): string {
     /* fall through to the manual id */
   }
   return `lf-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function cloneSongs(songs: Record<number, Song>): Record<number, Song> {
+  const out: Record<number, Song> = {};
+  for (const [key, song] of Object.entries(songs)) {
+    const id = Number(key);
+    if (Number.isFinite(id)) out[id] = normalizeSong(song);
+  }
+  return out;
+}
+
+function cloneEncounters(encounters: EncounterMap): EncounterMap {
+  return JSON.parse(JSON.stringify(encounters)) as EncounterMap;
 }
 
 /**
@@ -83,13 +103,39 @@ export function isJourneyComplete(progress: JourneyProgress | null): boolean {
 export function graduateToLifeFeed(progress: JourneyProgress | null): LifeFeedState | null {
   if (!isJourneyComplete(progress) || !progress) return null;
   const now = new Date().toISOString();
-  return {
+
+  let baseSongs = cloneSongs(progress.songs ?? {});
+  let baseEncounters: EncounterMap | undefined;
+  if (progress.encounters !== undefined && progress.encounters !== null) {
+    // Canonical encounters are authoritative. The songs copy is the mirror of
+    // that exact snapshot, never a second independent write path.
+    const mirror = reconcileSongsMirror(progress.songs ?? {}, progress.encounters);
+    baseSongs = cloneSongs(mirror.songs);
+    baseEncounters = cloneEncounters(mirror.encounters ?? progress.encounters);
+  }
+
+  const state: LifeFeedState = {
     baseAnswers: { ...progress.answers },
-    baseSongs: { ...progress.songs },
+    baseSongs,
     entries: [],
     createdAt: now,
     updatedAt: now,
   };
+  if (baseEncounters !== undefined) state.baseEncounters = baseEncounters;
+  return state;
+}
+
+/**
+ * Load the persisted feed, or graduate the journey exactly once. This is the
+ * idempotency seam used by the Life Feed section: a second mount returns the
+ * stored feed and never creates a duplicate base snapshot.
+ */
+export function loadOrGraduateLifeFeed(progress: JourneyProgress | null): LifeFeedState | null {
+  const stored = loadLifeFeed();
+  if (stored) return stored;
+  const graduated = graduateToLifeFeed(progress);
+  if (graduated) saveLifeFeed(graduated);
+  return graduated;
 }
 
 /**
@@ -297,7 +343,7 @@ export function loadLifeFeed(): LifeFeedState | null {
       }
     }
 
-    const baseSongs: Record<number, Song> = {};
+    let baseSongs: Record<number, Song> = {};
     if (parsed.baseSongs && typeof parsed.baseSongs === "object") {
       for (const [key, value] of Object.entries(parsed.baseSongs)) {
         const id = Number(key);
@@ -305,6 +351,24 @@ export function loadLifeFeed(): LifeFeedState | null {
           baseSongs[id] = normalizeSong(value);
         }
       }
+    }
+
+    let baseEncounters: EncounterMap | undefined;
+    if (parsed.baseEncounters !== undefined && parsed.baseEncounters !== null) {
+      const normalized = normalizeEncounters(parsed.baseEncounters);
+      if (normalized.present) {
+        if (normalized.clearAll) baseEncounters = {};
+        else if (Object.keys(normalized.encounters).length > 0) {
+          baseEncounters = normalized.encounters;
+        }
+      }
+    }
+
+    if (baseEncounters !== undefined) {
+      // The mirror is never allowed to disagree with the canonical snapshot.
+      const mirror = reconcileSongsMirror(baseSongs, baseEncounters);
+      baseSongs = mirror.songs;
+      if (mirror.encounters !== undefined) baseEncounters = mirror.encounters;
     }
 
     // A stored feed without a complete base is not a Life Feed — refuse it.
@@ -315,13 +379,15 @@ export function loadLifeFeed(): LifeFeedState | null {
       : [];
 
     const now = new Date().toISOString();
-    return {
+    const state: LifeFeedState = {
       baseAnswers,
       baseSongs,
       entries,
       createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : now,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : now,
     };
+    if (baseEncounters !== undefined) state.baseEncounters = baseEncounters;
+    return state;
   } catch {
     return null;
   }

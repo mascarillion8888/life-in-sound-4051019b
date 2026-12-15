@@ -15,6 +15,7 @@ import { buildPosterModel } from "@/lib/ai/posterModel";
 import type { EmotionProfile, MusicProfile, PersonalityProfile } from "@/lib/ai/types";
 import { deterministicPoeticAnalysis } from "@/lib/llm/poetic-analyzer";
 import { questions } from "@/lib/questions";
+import { planEncountersWrite, reconcileSongsMirror, type EncounterMap } from "@/lib/encounters";
 import { saveJourney } from "@/lib/journey-storage";
 import { resetJourneySession } from "@/lib/reset-session";
 import { buildLifeCards } from "@/lib/soundmap/lifeCards";
@@ -130,6 +131,12 @@ function JourneyPage() {
   // the Next button can commit it synchronously (no race with input blur).
   const [draft, setDraft] = useState("");
   const [restored, setRestored] = useState(false);
+  // Encounter baseline + last persisted songs. Refs (not state) because the
+  // encounter map is never rendered and must be readable synchronously by the
+  // save effect without triggering extra renders (StrictMode-safe).
+  const encountersRef = useRef<EncounterMap | undefined>(undefined);
+  const lastSongsRef = useRef<Record<number, Song>>({});
+  const lastSaveFingerprintRef = useRef<string | null>(null);
   const [completed, setCompleted] = useState(false);
   // Poster modal — opens after the eighth era card is revealed; closing it
   // routes to /results.
@@ -180,17 +187,32 @@ function JourneyPage() {
   // Restore progress once the session resolves. Uses the server copy when the
   // user is authenticated (reconciled with the local cache), otherwise the
   // localStorage fallback. A `?fresh` entry skips the restore entirely: the
-  // previous session (journey + Life Feed + remote row) is wiped and the
-  // journey restarts at Question 1; the param is then dropped from the URL so
-  // a later F5 restores the new journey's progress normally.
+  // previous journey (local + remote row) is wiped and the journey restarts at
+  // Question 1; the Life Feed is cross-journey history and survives. The param
+  // is then dropped from the URL so a later F5 restores the new journey.
   useEffect(() => {
     if (session.status === "loading") return;
 
     let active = true;
     (async () => {
       if (fresh) {
+        // Stop the save effect before the async reset so no old state can be
+        // written back, then clear both encounter baselines.
+        setRestored(false);
+        encountersRef.current = undefined;
+        lastSongsRef.current = {};
+        lastSaveFingerprintRef.current = null;
         await resetJourneySession(userId);
         if (!active) return;
+        setCurrent(1);
+        setAnswers({});
+        setSongs({});
+        setDraft("");
+        setCompleted(false);
+        setReveal(null);
+        setVerifications({});
+        setSuggestions({});
+        lastSaveFingerprintRef.current = JSON.stringify({ current: 1, answers: {}, songs: {} });
         setRestored(true);
         void navigate({ to: "/journey", search: { fresh: undefined }, replace: true });
         return;
@@ -201,12 +223,32 @@ function JourneyPage() {
       const saved = await resolveJourneyForUser(userId);
       if (!active) return;
       if (saved) {
-        setCurrent(Math.min(Math.max(saved.current, 1), total));
+        const restoredCurrent = Math.min(Math.max(saved.current, 1), total);
+        const restoredSongs = saved.songs ?? {};
+        // Legacy songs-only record: backfill the stages that already have a
+        // song. Missing stages are never invented; the first save persists it.
+        const backfill =
+          saved.encounters == null
+            ? reconcileSongsMirror(restoredSongs, undefined, { backfillLegacy: true })
+            : null;
+        encountersRef.current = saved.encounters ?? backfill?.encounters;
+        lastSongsRef.current = restoredSongs;
+        setCurrent(restoredCurrent);
         setAnswers(saved.answers);
-        setSongs(saved.songs ?? {});
+        setSongs(restoredSongs);
         // Prefill the draft for the restored question so the text box reflects it.
-        const restoredQuestion = questions[Math.min(Math.max(saved.current, 1), total) - 1];
+        const restoredQuestion = questions[restoredCurrent - 1];
         setDraft(saved.answers?.[restoredQuestion.id] ?? "");
+        lastSaveFingerprintRef.current = JSON.stringify({
+          current: restoredCurrent,
+          answers: saved.answers,
+          songs: restoredSongs,
+          encounters: saved.encounters,
+        });
+      } else {
+        encountersRef.current = undefined;
+        lastSongsRef.current = {};
+        lastSaveFingerprintRef.current = null;
       }
       setRestored(true);
     })();
@@ -227,11 +269,35 @@ function JourneyPage() {
   // localStorage write inside saveRemoteJourney is synchronous and immediate.
   useEffect(() => {
     if (!restored || completed) return;
+
+    // Append a mirror identity for stages with no known previous song first,
+    // so the 7.4 planner cannot replace a lone existing track just because
+    // `songs` has one. Stages with a known previous stay with the planner,
+    // which performs the intended replacement.
+    const preMirror = reconcileSongsMirror(songs, encountersRef.current, {
+      previousSongs: lastSongsRef.current,
+    });
+    const plan = planEncountersWrite(preMirror.encounters, lastSongsRef.current, songs);
+    const mirror = reconcileSongsMirror(songs, plan.encounters);
+    const nextSongs = mirror.songs;
+    const payload = mirror.encounters
+      ? { current, answers, songs: nextSongs, encounters: mirror.encounters }
+      : { current, answers, songs: nextSongs };
+
+    // StrictMode runs effects twice with the same state; never write twice.
+    const fingerprint = JSON.stringify(payload);
+    if (lastSaveFingerprintRef.current === fingerprint) return;
+    lastSaveFingerprintRef.current = fingerprint;
+
     if (userId) {
-      void saveRemoteJourney(userId, { current, answers, songs });
+      void saveRemoteJourney(userId, payload);
     } else {
-      saveJourney({ current, answers, songs });
+      saveJourney(payload);
     }
+
+    if (mirror.songs !== songs) setSongs(mirror.songs);
+    if (mirror.encounters) encountersRef.current = mirror.encounters;
+    lastSongsRef.current = mirror.songs;
   }, [restored, completed, current, answers, songs, userId]);
 
   // Mood enrichment — in the background, at most once per distinct song. When a
@@ -404,11 +470,15 @@ function JourneyPage() {
     return v && v.text === manual.title && v.match ? v.match : manual;
   };
 
-  const startNewJourney = () => {
-    // A fresh journey must never inherit a previous session's artifacts:
-    // clears the journey (local + remote) AND the Life Feed. The language
-    // preference and auth session deliberately survive.
-    void resetJourneySession(userId);
+  const startNewJourney = async () => {
+    // A fresh journey must never inherit a previous session's journey state:
+    // clears the journey (local + remote). The Life Feed, language preference
+    // and auth session deliberately survive.
+    setRestored(false);
+    encountersRef.current = undefined;
+    lastSongsRef.current = {};
+    lastSaveFingerprintRef.current = null;
+    await resetJourneySession(userId);
     setCompleted(false);
     setAnswers({});
     setSongs({});
@@ -417,6 +487,8 @@ function JourneyPage() {
     setSuggestions({});
     setReveal(null);
     setCurrent(1);
+    lastSaveFingerprintRef.current = JSON.stringify({ current: 1, answers: {}, songs: {} });
+    setRestored(true);
   };
 
   const savedProgress = current > 1 || Object.keys(answers).length > 0;

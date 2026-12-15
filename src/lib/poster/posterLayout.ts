@@ -34,7 +34,14 @@
  * region IS emitted its `textBudget.maxLines` reflects the variant's room.
  */
 import { stableHash } from "../ai/personalityScoring";
-import type { LifePosterModel, PosterEntry, ProviderSafeLifePosterModel } from "./posterModel";
+import {
+  isPosterModelV3,
+  type LifePosterModel,
+  type LifePosterModelV3,
+  type PosterEntry,
+  type PosterStageV3,
+  type ProviderSafeLifePosterModel,
+} from "./posterModel";
 
 /** Layout version. Bumping it invalidates every layout cache entry. */
 export const POSTER_LAYOUT_VERSION = "layout-v1";
@@ -56,6 +63,31 @@ export type PosterRegionRole =
   | "entry-artist"
   | "entry-year"
   | "entry-lore"
+  | "stage-panel"
+  | "stage-title"
+  | "stage-lore"
+  | "encounter-age"
+  | "encounter-story"
+  | "encounter-emotion"
+  | "track-artwork"
+  | "track-title"
+  | "track-artist"
+  | "track-year"
+  | "track-period"
+  | "p5-core"
+  | "p5-trunk"
+  | "p5-node"
+  | "p5-stage-title"
+  | "p5-age"
+  | "p5-story"
+  | "p5-emotion"
+  | "p5-track-title"
+  | "p5-track-artist"
+  | "p5-track-year"
+  | "p5-track-period"
+  | "p5-artwork"
+  | "p5-lore-label"
+  | "p5-lore"
   | "footer";
 
 /** Deterministic truncation budget handed to the renderer for text regions. */
@@ -75,10 +107,24 @@ export type PosterRegion = {
   textBudget?: TextBudget;
   /** A3 — stage position (0..7) for `portal-slot` regions only. */
   slotIndex?: number;
+  /** V3 — stage position (0..7), encounter position, track position. */
+  stageIndex?: number;
+  encounterIndex?: number;
+  trackIndex?: number;
+  /** V3 — canonical encounter identity carried by the region. */
+  encounterId?: string;
+  /** V3 — canonical track identity (`provider:providerId`). */
+  trackKey?: string;
 };
 
 export type PosterLayoutVariant =
-  "empty-state" | "large-stacked" | "two-column" | "compact-grid" | "portal-grid";
+  | "empty-state"
+  | "large-stacked"
+  | "two-column"
+  | "compact-grid"
+  | "portal-grid"
+  | "stage-grid"
+  | "p5-main";
 
 export type PosterLayout = {
   version: string;
@@ -123,16 +169,22 @@ export const PORTAL_ROWS = 2;
 export const PORTAL_STAGE_COUNT = PORTAL_COLUMNS * PORTAL_ROWS;
 /** Layout version for the portal variant (the default variant stays layout-v1). */
 export const POSTER_LAYOUT_VERSION_PORTAL = "layout-v2";
+/** V3 multi-encounter stage grid. */
+export const POSTER_LAYOUT_VERSION_V3 = "layout-v3";
+/** P5 integrated cinematic life-tree composition. */
+export const POSTER_LAYOUT_VERSION_P5 = "layout-p5";
 /** Slot weights: stage, song, artist, year, lore. The song gets room for 2 lines. */
 const PORTAL_SLOT_WEIGHTS = [1, 2, 2, 1, 1] as const;
 /** Portal budgets use the size the canvas actually draws (song 44, artist 38). */
 const PORTAL_FONT_ESTIMATE = { ...FONT_ESTIMATE, song: 44, artist: 38 };
 
 /** A3 — opt-in layout selection. Default "auto" keeps the pre-A3 behaviour. */
-export type PosterLayoutOptions = { layout?: "auto" | "portal-grid" };
+export type PosterLayoutOptions = {
+  layout?: "auto" | "portal-grid" | "p5-main";
+};
 
-/** Layout input: the full model or the provider-safe projection (no userNote). */
-export type PosterLayoutInput = LifePosterModel | ProviderSafeLifePosterModel;
+/** Layout input: the full model, its provider-safe projection, or the V3 model. */
+export type PosterLayoutInput = LifePosterModel | ProviderSafeLifePosterModel | LifePosterModelV3;
 
 /** Truncation result: the lines to draw plus whether anything was dropped. */
 export type TruncatedText = { lines: string[]; truncated: boolean };
@@ -572,6 +624,457 @@ function buildPortalRegions(
   return regions;
 }
 
+type V3Row = {
+  role: Extract<
+    PosterRegionRole,
+    | "encounter-age"
+    | "encounter-story"
+    | "encounter-emotion"
+    | "track-title"
+    | "track-artist"
+    | "track-year"
+    | "track-period"
+  >;
+  encounterIndex: number;
+  trackIndex?: number;
+  fontPx: number;
+};
+
+function v3RowHeight(content: Cell, rows: number): number {
+  return Math.max(1, Math.floor(content.h / Math.max(1, rows)));
+}
+
+function v3RowsForStage(stage: PosterStageV3, timelineRank: Map<string, number>): V3Row[] {
+  const rows: V3Row[] = [];
+  const ordered = stage.encounters
+    .map((encounter, encounterIndex) => ({ encounter, encounterIndex }))
+    .sort(
+      (a, b) =>
+        (timelineRank.get(`${a.encounter.stageQuestionId}:${a.encounter.id}`) ??
+          Number.MAX_SAFE_INTEGER) -
+        (timelineRank.get(`${b.encounter.stageQuestionId}:${b.encounter.id}`) ??
+          Number.MAX_SAFE_INTEGER),
+    );
+  ordered.forEach(({ encounter, encounterIndex }) => {
+    rows.push({ role: "encounter-age", encounterIndex, fontPx: FONT_ESTIMATE.year });
+    if (encounter.story) {
+      rows.push({ role: "encounter-story", encounterIndex, fontPx: FONT_ESTIMATE.lore });
+    }
+    if (encounter.emotion) {
+      rows.push({ role: "encounter-emotion", encounterIndex, fontPx: FONT_ESTIMATE.lore });
+    }
+    encounter.tracks.forEach((track, trackIndex) => {
+      rows.push({ role: "track-title", encounterIndex, trackIndex, fontPx: FONT_ESTIMATE.song });
+      rows.push({ role: "track-artist", encounterIndex, trackIndex, fontPx: FONT_ESTIMATE.artist });
+      if (track.releaseYear !== null) {
+        rows.push({ role: "track-year", encounterIndex, trackIndex, fontPx: FONT_ESTIMATE.year });
+      }
+      if (track.period !== null) {
+        rows.push({ role: "track-period", encounterIndex, trackIndex, fontPx: FONT_ESTIMATE.year });
+      }
+    });
+  });
+  return rows;
+}
+
+function trackIdentity(
+  track: { provider: string; providerId: string } | undefined,
+): string | undefined {
+  return track ? `${track.provider}:${track.providerId}` : undefined;
+}
+
+function v3StageRegions(
+  stage: PosterStageV3,
+  stageIndex: number,
+  cell: Cell,
+  timelineRank: Map<string, number>,
+): PosterRegion[] {
+  const inset = 16;
+  const titleH = 40;
+  const loreH = 32;
+  const headerH = titleH + 10 + loreH + 10;
+  const content: Cell = {
+    x: cell.x + inset,
+    y: cell.y + headerH,
+    w: cell.w - inset * 2,
+    h: Math.max(1, cell.h - headerH - inset),
+  };
+  const rows = v3RowsForStage(stage, timelineRank);
+  const rowH = v3RowHeight(content, rows.length);
+  const budget = (width: number, fontPx: number, maxLines = 1): TextBudget => ({
+    maxLines,
+    maxCharsPerLine: charsFor(width, fontPx),
+    maxWidthPx: width,
+  });
+
+  const regions: PosterRegion[] = [
+    { role: "stage-panel", box: cell, entryIndex: null, stageIndex },
+    {
+      role: "stage-title",
+      box: { x: cell.x + inset, y: cell.y + 14, w: cell.w - inset * 2, h: titleH },
+      entryIndex: null,
+      stageIndex,
+      textBudget: budget(cell.w - inset * 2, FONT_ESTIMATE.stage),
+    },
+    {
+      role: "stage-lore",
+      box: { x: cell.x + inset, y: cell.y + titleH + 14, w: cell.w - inset * 2, h: loreH },
+      entryIndex: null,
+      stageIndex,
+      textBudget: budget(cell.w - inset * 2, FONT_ESTIMATE.lore, stage.loreLine ? 1 : 0),
+    },
+  ];
+
+  rows.forEach((row, rowIndex) => {
+    const rawY = content.y + rowIndex * rowH;
+    const y = Math.min(rawY, content.y + content.h - 1);
+    const h = Math.max(1, Math.min(rowH, content.y + content.h - y));
+    const rowTrack =
+      row.trackIndex !== undefined
+        ? stage.encounters[row.encounterIndex]?.tracks[row.trackIndex]
+        : undefined;
+    const artwork = rowTrack?.artworkUrl ?? null;
+    if (row.role === "track-title" && artwork) {
+      regions.push({
+        role: "track-artwork",
+        box: { x: content.x, y, w: Math.max(1, Math.min(32, h)), h },
+        entryIndex: null,
+        stageIndex,
+        encounterIndex: row.encounterIndex,
+        trackIndex: row.trackIndex,
+        encounterId: stage.encounters[row.encounterIndex]?.id,
+        trackKey: trackIdentity(rowTrack),
+      });
+    }
+    const textX = row.role === "track-title" && artwork ? content.x + 38 : content.x;
+    const textW = row.role === "track-title" && artwork ? Math.max(1, content.w - 38) : content.w;
+    regions.push({
+      role: row.role,
+      box: { x: textX, y, w: textW, h },
+      entryIndex: null,
+      stageIndex,
+      encounterIndex: row.encounterIndex,
+      ...(row.trackIndex !== undefined ? { trackIndex: row.trackIndex } : {}),
+      encounterId: stage.encounters[row.encounterIndex]?.id,
+      ...(row.trackIndex !== undefined
+        ? {
+            trackKey: trackIdentity(stage.encounters[row.encounterIndex]?.tracks[row.trackIndex]),
+          }
+        : {}),
+      textBudget: budget(textW, row.fontPx),
+    });
+  });
+  return regions;
+}
+
+const P5_BAND_X = 280;
+const P5_BAND_W = 1540;
+const P5_TITLE_W = 240;
+const P5_ART_COL = 120;
+const P5_NODE_GAP = 18;
+const P5_CORE_SIZE = 340;
+const P5_TRUNK_X = 200;
+const P5_FONT = {
+  stage: 28,
+  age: 17,
+  story: 18,
+  emotion: 16,
+  track: 22,
+  artist: 16,
+  year: 14,
+  period: 14,
+  lore: 16,
+} as const;
+
+type P5Row = {
+  roles: Extract<
+    PosterRegionRole,
+    | "p5-age"
+    | "p5-story"
+    | "p5-emotion"
+    | "p5-track-title"
+    | "p5-track-artist"
+    | "p5-track-year"
+    | "p5-track-period"
+  >[];
+  encounterIndex: number;
+  trackIndex?: number;
+  fontPx: number;
+};
+
+function p5RowsForStage(stage: PosterStageV3, timelineRank: Map<string, number>): P5Row[] {
+  const ordered = stage.encounters
+    .map((encounter, encounterIndex) => ({ encounter, encounterIndex }))
+    .sort(
+      (a, b) =>
+        (timelineRank.get(`${a.encounter.stageQuestionId}:${a.encounter.id}`) ??
+          Number.MAX_SAFE_INTEGER) -
+        (timelineRank.get(`${b.encounter.stageQuestionId}:${b.encounter.id}`) ??
+          Number.MAX_SAFE_INTEGER),
+    );
+  const rows: P5Row[] = [];
+  ordered.forEach(({ encounter, encounterIndex }) => {
+    rows.push({
+      roles: encounter.emotion ? ["p5-age", "p5-emotion"] : ["p5-age"],
+      encounterIndex,
+      fontPx: P5_FONT.age,
+    });
+    if (encounter.story) {
+      rows.push({ roles: ["p5-story"], encounterIndex, fontPx: P5_FONT.story });
+    }
+    encounter.tracks.forEach((track, trackIndex) => {
+      rows.push({
+        roles: ["p5-track-title", "p5-track-artist"],
+        encounterIndex,
+        trackIndex,
+        fontPx: P5_FONT.track,
+      });
+      if (track.releaseYear !== null || track.period !== null) {
+        rows.push({
+          roles: [
+            ...(track.releaseYear !== null ? (["p5-track-year"] as const) : []),
+            ...(track.period !== null ? (["p5-track-period"] as const) : []),
+          ],
+          encounterIndex,
+          trackIndex,
+          fontPx: P5_FONT.year,
+        });
+      }
+    });
+  });
+  return rows;
+}
+
+function p5RoleWidths(roles: P5Row["roles"], width: number): number[] {
+  if (roles.length === 1) return [width];
+  if (roles[0] === "p5-age") return [120, width - 120];
+  if (roles[0] === "p5-track-title")
+    return [Math.floor(width * 0.62), width - Math.floor(width * 0.62)];
+  return [Math.floor(width * 0.24), width - Math.floor(width * 0.24)];
+}
+
+function p5StageRegions(
+  stage: PosterStageV3,
+  stageIndex: number,
+  node: Cell,
+  timelineRank: Map<string, number>,
+): PosterRegion[] {
+  const rows = p5RowsForStage(stage, timelineRank);
+  const artworkTracks = stage.encounters.flatMap((encounter, encounterIndex) =>
+    encounter.tracks
+      .map((track, trackIndex) => ({ track, encounterIndex, trackIndex }))
+      .filter(({ track }) => Boolean(track.artworkUrl)),
+  );
+  const hasArtwork = artworkTracks.length > 0;
+  const textX = node.x + P5_TITLE_W + 24;
+  const textW = node.w - P5_TITLE_W - 24 - (hasArtwork ? P5_ART_COL : 0);
+  const titleH = Math.max(30, Math.min(62, node.h - 16));
+  const loreH = stage.loreLine ? 38 : 0;
+  const contentTop = node.y + 8;
+  const contentH = Math.max(1, node.h - 16 - loreH);
+  const rowH = Math.max(1, Math.floor(contentH / Math.max(1, rows.length)));
+  const budget = (width: number, fontPx: number, maxLines = 1): TextBudget => ({
+    maxLines,
+    maxCharsPerLine: charsFor(width, fontPx),
+    maxWidthPx: width,
+  });
+  const regions: PosterRegion[] = [
+    { role: "p5-node", box: node, entryIndex: null, stageIndex },
+    {
+      role: "p5-stage-title",
+      box: { x: node.x, y: node.y + 4, w: P5_TITLE_W, h: titleH },
+      entryIndex: null,
+      stageIndex,
+      textBudget: budget(P5_TITLE_W, P5_FONT.stage, 2),
+    },
+  ];
+
+  const artX = node.x + node.w - P5_ART_COL + 20;
+  const artSize = Math.max(
+    16,
+    Math.min(64, Math.floor(contentH / Math.max(1, artworkTracks.length)) - 4),
+  );
+  artworkTracks.forEach(({ track, encounterIndex, trackIndex }, index) => {
+    const y = Math.min(
+      contentTop + index * (artSize + 4),
+      contentTop + Math.max(0, contentH - artSize),
+    );
+    regions.push({
+      role: "p5-artwork",
+      box: { x: artX, y, w: artSize, h: artSize },
+      entryIndex: null,
+      stageIndex,
+      encounterIndex,
+      trackIndex,
+      encounterId: stage.encounters[encounterIndex]?.id,
+      trackKey: trackIdentity(track),
+    });
+  });
+
+  rows.forEach((row, rowIndex) => {
+    const rawY = contentTop + rowIndex * rowH;
+    const y = Math.min(rawY, contentTop + contentH - 1);
+    const h = Math.max(1, Math.min(rowH, contentTop + contentH - y));
+    const encounter = stage.encounters[row.encounterIndex];
+    const track = row.trackIndex !== undefined ? encounter?.tracks[row.trackIndex] : undefined;
+    const widths = p5RoleWidths(row.roles, textW);
+    let x = textX;
+    row.roles.forEach((role, roleIndex) => {
+      const width = widths[roleIndex] ?? textW;
+      const maxLines = role === "p5-story" || role === "p5-emotion" ? (rowH >= 38 ? 2 : 1) : 1;
+      regions.push({
+        role,
+        box: { x, y, w: width, h },
+        entryIndex: null,
+        stageIndex,
+        encounterIndex: row.encounterIndex,
+        ...(row.trackIndex !== undefined ? { trackIndex: row.trackIndex } : {}),
+        encounterId: encounter?.id,
+        ...(track ? { trackKey: trackIdentity(track) } : {}),
+        textBudget: budget(width, row.fontPx, maxLines),
+      });
+      x += width;
+    });
+  });
+
+  if (stage.loreLine) {
+    regions.push(
+      {
+        role: "p5-lore-label",
+        box: { x: textX, y: node.y + node.h - loreH, w: textW, h: 16 },
+        entryIndex: null,
+        stageIndex,
+        textBudget: budget(textW, 14),
+      },
+      {
+        role: "p5-lore",
+        box: { x: textX, y: node.y + node.h - 24, w: textW, h: 24 },
+        entryIndex: null,
+        stageIndex,
+        textBudget: budget(textW, P5_FONT.lore),
+      },
+    );
+  }
+  return regions;
+}
+
+/**
+ * P5 — one integrated cinematic composition. A central gold medallion feeds a
+ * left-edge life trunk; eight staggered horizontal editorial bands branch from
+ * it, each carrying all of its encounters and tracks. No equal-card grid.
+ */
+export function composePosterLayoutP5(model: LifePosterModelV3): PosterLayout {
+  const width = model.outputSize.width;
+  const height = model.outputSize.height;
+  const safeArea: LayoutSafeArea = {
+    x: MARGIN,
+    y: MARGIN,
+    w: width - MARGIN * 2,
+    h: height - MARGIN * 2,
+  };
+  const contentY = safeArea.y + HEADER_H + GAP;
+  const footerY = safeArea.y + safeArea.h - FOOTER_H;
+  const core: Cell = {
+    x: Math.floor((width - P5_CORE_SIZE) / 2),
+    y: contentY,
+    w: P5_CORE_SIZE,
+    h: P5_CORE_SIZE,
+  };
+  const stageTop = core.y + core.h + 44;
+  const stageBottom = footerY - 24;
+  const timelineRank = new Map(
+    model.timeline.map((entry, index) => [`${entry.stageQuestionId}:${entry.encounterId}`, index]),
+  );
+  const stages = model.stages.slice(0, 8);
+  const rowsByStage = stages.map((stage) => p5RowsForStage(stage, timelineRank));
+  const weights = rowsByStage.map((rows, index) =>
+    Math.max(2, rows.length + 2 + (stages[index].loreLine ? 1 : 0)),
+  );
+  const available = stageBottom - stageTop - P5_NODE_GAP * 7;
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  const heights = weights.map((weight) =>
+    Math.max(92, Math.min(560, Math.floor((available * weight) / totalWeight))),
+  );
+  let used = heights.reduce((sum, height) => sum + height, 0);
+  for (let index = 0; used < available && index < heights.length; index++) {
+    const room = Math.max(0, 560 - heights[index]);
+    const add = Math.min(room, available - used);
+    heights[index] += add;
+    used += add;
+  }
+  const stageRegions = stages.flatMap((stage, index) => {
+    const stagger = index % 2 === 0 ? 0 : 26;
+    const y =
+      stageTop +
+      heights.slice(0, index).reduce((sum, height) => sum + height, 0) +
+      index * P5_NODE_GAP;
+    const node: Cell = {
+      x: P5_BAND_X + stagger,
+      y,
+      w: P5_BAND_W - stagger,
+      h: heights[index],
+    };
+    return p5StageRegions(stage, index, node, timelineRank);
+  });
+
+  return {
+    version: POSTER_LAYOUT_VERSION_P5,
+    layoutId: posterLayoutId(model.id, POSTER_LAYOUT_VERSION_P5),
+    variant: "p5-main",
+    canvas: { width, height },
+    safeArea,
+    regions: [
+      ...frameRegions(safeArea, footerY),
+      { role: "p5-core", box: core, entryIndex: null },
+      {
+        role: "p5-trunk",
+        box: { x: P5_TRUNK_X - 20, y: stageTop - 60, w: 40, h: stageBottom - stageTop + 60 },
+        entryIndex: null,
+      },
+      ...stageRegions,
+    ],
+  };
+}
+
+/**
+ * V3 — eight stage panels, each carrying every encounter and every track.
+ * Encounters inside a stage follow the contract timeline rank; the stage order
+ * itself stays the canonical eight-stage order.
+ */
+export function composePosterLayoutV3(model: LifePosterModelV3): PosterLayout {
+  const width = model.outputSize.width;
+  const height = model.outputSize.height;
+  const safeArea: LayoutSafeArea = {
+    x: MARGIN,
+    y: MARGIN,
+    w: width - MARGIN * 2,
+    h: height - MARGIN * 2,
+  };
+  const contentY = safeArea.y + HEADER_H + GAP;
+  const footerY = safeArea.y + safeArea.h - FOOTER_H;
+  const band: Cell = {
+    x: safeArea.x,
+    y: contentY,
+    w: safeArea.w,
+    h: footerY - GAP - contentY,
+  };
+  const cells = portalCells(band);
+  const timelineRank = new Map(
+    model.timeline.map((entry, index) => [`${entry.stageQuestionId}:${entry.encounterId}`, index]),
+  );
+  const stageRegions = model.stages
+    .slice(0, PORTAL_STAGE_COUNT)
+    .flatMap((stage, index) => v3StageRegions(stage, index, cells[index], timelineRank));
+  return {
+    version: POSTER_LAYOUT_VERSION_V3,
+    layoutId: posterLayoutId(model.id, POSTER_LAYOUT_VERSION_V3),
+    variant: "stage-grid",
+    canvas: { width, height },
+    safeArea,
+    regions: [...frameRegions(safeArea, footerY), ...stageRegions],
+  };
+}
+
 /**
  * Compose the deterministic layout for a poster model (or its provider-safe
  * projection). Geometry depends only on the entry count; the layout never reads
@@ -584,6 +1087,10 @@ export function composePosterLayout(
   input: PosterLayoutInput,
   options: PosterLayoutOptions = {},
 ): PosterLayout {
+  if (isPosterModelV3(input)) {
+    if (options.layout === "p5-main") return composePosterLayoutP5(input);
+    return composePosterLayoutV3(input);
+  }
   const width = input.outputSize.width;
   const height = input.outputSize.height;
   const safeArea: LayoutSafeArea = {

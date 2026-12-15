@@ -226,9 +226,110 @@ function execute(ctx: CanvasRenderingContext2D, cmd: DrawCommand): void {
       ctx.restore();
       return;
     }
+    case "linearGradient": {
+      const start =
+        cmd.direction === "to-bottom"
+          ? { x: cmd.box.x, y: cmd.box.y }
+          : { x: cmd.box.x, y: cmd.box.y + cmd.box.h };
+      const end =
+        cmd.direction === "to-bottom"
+          ? { x: cmd.box.x, y: cmd.box.y + cmd.box.h }
+          : { x: cmd.box.x, y: cmd.box.y };
+      const gradient = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
+      gradient.addColorStop(0, cmd.from);
+      gradient.addColorStop(1, cmd.to);
+      ctx.save();
+      ctx.fillStyle = gradient;
+      ctx.fillRect(cmd.box.x, cmd.box.y, cmd.box.w, cmd.box.h);
+      ctx.restore();
+      return;
+    }
+    case "radialGradient": {
+      const gradient = ctx.createRadialGradient(
+        cmd.center.x,
+        cmd.center.y,
+        0,
+        cmd.center.x,
+        cmd.center.y,
+        Math.max(1, cmd.radius),
+      );
+      gradient.addColorStop(0, cmd.from);
+      gradient.addColorStop(1, cmd.to);
+      ctx.save();
+      ctx.fillStyle = gradient;
+      ctx.fillRect(cmd.box.x, cmd.box.y, cmd.box.w, cmd.box.h);
+      ctx.restore();
+      return;
+    }
+    case "path": {
+      if (cmd.segments.length === 0) return;
+      ctx.save();
+      if (cmd.opacity !== undefined) ctx.globalAlpha = cmd.opacity;
+      ctx.beginPath();
+      for (const segment of cmd.segments) {
+        if (segment.kind === "move") ctx.moveTo(segment.x, segment.y);
+        else if (segment.kind === "line") ctx.lineTo(segment.x, segment.y);
+        else if (segment.kind === "quadratic") {
+          ctx.quadraticCurveTo(segment.cx, segment.cy, segment.x, segment.y);
+        } else {
+          ctx.bezierCurveTo(
+            segment.c1x,
+            segment.c1y,
+            segment.c2x,
+            segment.c2y,
+            segment.x,
+            segment.y,
+          );
+        }
+      }
+      if (cmd.fill) {
+        ctx.fillStyle = cmd.fill;
+        ctx.fill();
+      }
+      if (cmd.stroke) {
+        ctx.strokeStyle = cmd.stroke;
+        ctx.lineWidth = cmd.width;
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+    case "circle": {
+      ctx.save();
+      if (cmd.opacity !== undefined) ctx.globalAlpha = cmd.opacity;
+      ctx.beginPath();
+      ctx.arc(cmd.cx, cmd.cy, Math.max(0, cmd.r), 0, Math.PI * 2);
+      if (cmd.fill) {
+        ctx.fillStyle = cmd.fill;
+        ctx.fill();
+      }
+      if (cmd.stroke) {
+        ctx.strokeStyle = cmd.stroke;
+        ctx.lineWidth = cmd.width;
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     case "image": {
       const image = resolvedImages.get(cmd.src);
-      if (image) drawCover(ctx, image, cmd.box, cmd.focal);
+      if (!image) return;
+      if (cmd.shape === "circle") {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(
+          cmd.box.x + cmd.box.w / 2,
+          cmd.box.y + cmd.box.h / 2,
+          Math.min(cmd.box.w, cmd.box.h) / 2,
+          0,
+          Math.PI * 2,
+        );
+        ctx.clip();
+        drawCover(ctx, image, cmd.box, cmd.focal);
+        ctx.restore();
+        return;
+      }
+      drawCover(ctx, image, cmd.box, cmd.focal);
       return;
     }
     case "text": {
