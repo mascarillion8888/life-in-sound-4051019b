@@ -2,7 +2,7 @@
 
 > Son güncelleme: 2026-12-15  
 > Kontrol kaydı: GitHub `main`  
-> Ürün kodu için aktif çalışma dalı: **KARAR BEKLİYOR** — bkz. "Dal uyuşmazlığı".  
+> Ürün kodu için kullanıcının seçtiği aktif OpenHands çalışma dalı: **`feat/poster-a0-a3`**. GitHub remote dalı 2026-12-15 kontrolünde `main`'in 4 commit gerisinde ve 0 commit ileride; yerel OpenHands değişiklikleri henüz doğrulanmadı.  
 > Bu dosya her AI oturumunun ilk okuyacağı ortak kontrol noktasıdır.
 
 ## 1. Değişmez ürün amacı
@@ -62,13 +62,14 @@
 | Açık PR #36 | Draft | Listener meeting age; main'e merge edilmiş sayılmaz |
 | Açık PR #11 | Draft | Generation security/cache isolation; otomatik veya toplu merge yok |
 
-### Dal uyuşmazlığı — çözülmeden kod dalı seçme
+### Aktif dal kararı ve senkronizasyon durumu
 
-- `README.md` aktif geliştirme dalı olarak `restore/pre-cloudflare-2501bd2` diyor.
-- `docs/HANDOFF.md` 2026-12-07 snapshot'ında `main` = `origin/main` diyor.
-- `main` GitHub default/production referansıdır; ancak repo `STATE.md` dalın asıl olduğuna kullanıcı karar verir diyor.
-- Bu nedenle bu kontrol dosyaları **yalnızca ortak kontrol merkezi olarak main'e** eklendi. Bu işlem ürün kodu dalını seçmez, dal birleştirmez ve herhangi bir PR'ı merge etmez.
-- **İlk teknik oturumun ön koşulu:** Kullanıcı ile tek aktif geliştirme dalı açıkça seçilecek; seçilince README, STATE ve HANDOFF aynı karara göre hizalanacak. O zamana kadar branch değiştirme, merge/rebase/force-push yapma.
+- Kullanıcı 2026-12-15 tarihinde OpenHands'te aktif çalıştığı dalı **`feat/poster-a0-a3`** olarak bildirdi. Aktif çalışma dalı kararı budur.
+- GitHub'da aynı isimli remote branch mevcut. `main...feat/poster-a0-a3` karşılaştırması: branch `main`'in **4 commit gerisinde**, **0 commit ileride**; ortak taban `ea1066a`. Dolayısıyla bu remote branch üzerinde GitHub'a gönderilmiş benzersiz commit görünmüyor.
+- `README.md` hâlâ `restore/pre-cloudflare-2501bd2` diyor; `STATE.md` ve `HANDOFF.md` eski snapshot içeriyor. Bu belgeler seçilen dalı yansıtacak şekilde henüz hizalanmadı.
+- **Önemli:** OpenHands yerel çalışma alanındaki uncommitted/staged değişiklikler GitHub karşılaştırmasında görünmez. Bir haftalık emeğin var/yok olduğu bu remote karşılaştırmasından anlaşılamaz.
+- Kontrol merkezi `main` üzerinde kalır; ürün kodunun aktif çalışma dalı `feat/poster-a0-a3`'tür. Bu kayıt dalı merge etmez, rebase etmez, force-push yapmaz.
+- Sonraki adım: OpenHands terminalinden `git status --short --branch`, `git log -5 --oneline --decorate` ve `git diff --stat` çıktılarıyla yerel emeği tespit etmek. Yerel durum incelenmeden branch sync veya reset yapılmaz.
 
 ## 4. Çalışma oturumu protokolü — her AI, her ortam
 
@@ -109,7 +110,7 @@ Her gün şu alanlar doldurulur:
 
 ## 6. İlk sıradaki işler
 
-1. **Dal uyuşmazlığını çöz:** Kullanıcı tek aktif geliştirme dalını seçer; hiçbir dal otomatik değiştirilmez.
+1. **Yerel çalışma durumunu kurtar:** `feat/poster-a0-a3` dalında OpenHands'in yerel değişikliklerini ve unpushed commit'lerini kanıtla; hiçbir reset/merge/rebase yapma.
 2. **Poster entegrasyonunu bitir:** A0–A3 temelleri ile mevcut `poeticPoster` / `MasterPoster` ailesini tek kanonik üretim yolunda birleştir; ikinci renderer bırakma.
 3. **Gerçek akış testi:** 8 gerçek şarkı → MusicDNA/Life Story → poster → Results/Gallery; masaüstü ve mobil tarayıcıda görsel doğrulama.
 4. **Kullanıcı kabulü:** Poster kompozisyonu, metin okunabilirliği, gerçek şarkı/metadata doğruluğu kullanıcı tarafından onaylanır.
