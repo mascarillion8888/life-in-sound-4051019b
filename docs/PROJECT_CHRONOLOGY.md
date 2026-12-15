@@ -16,6 +16,7 @@
 | 2026-12-09 | Poster dokümantasyonu / asset ref sıralama düzeltmesi | `0888369`, `ea1066a` | Doküman ve deterministik asset sıralama düzeltmeleri |
 | 2026-12-10 – 2026-12-14 | GitHub'da yeni commit görünmüyor | 2026-12-15 GitHub commit sorgusunda en yeni ürün commit'i 2026-12-09 | Bu aralıkta OpenHands'te çalışma yapılmış olabilir; GitHub'a aktarılmış kanıt bulunamadı |
 | 2026-12-15 | Ortak proje kontrol sistemi kuruldu | `PROJECT_CONTROL.md`, `PROJECT_CHRONOLOGY.md`, `PROJECT_ROADMAP.md` | Oturumlar arası tek kontrol noktası ve günlük kayıt standardı |
+| 2026-12-15 | Aktif OpenHands dalı kullanıcı tarafından doğrulandı | `feat/poster-a0-a3`; GitHub compare: main'den 4 geride / 0 ileride | Remote branch'te benzersiz commit yok; yerel OpenHands değişiklikleri henüz incelenmedi; hiçbir sync/reset yapılmadı |
 
 ## Günlük çalışma günlüğü
 
@@ -28,7 +29,7 @@
 | 2026-12-12 | Bilinmiyor | Bilinmiyor | Kayıtlı kanıt yok | Yok | Yeni commit bulunamadı | BLOCKED / kayıt eksik |
 | 2026-12-13 | Bilinmiyor | Bilinmiyor | Kayıtlı kanıt yok | Yok | Yeni commit bulunamadı | BLOCKED / kayıt eksik |
 | 2026-12-14 | OpenHands olduğu kullanıcı tarafından bildirildi; ayrıntı henüz doğrulanmadı | Kullanıcının bildirdiği bir haftalık çalışma | GitHub'a aktarılmış dosya/commit kanıtı henüz yok | Henüz incelenmedi | 2026-12-09 sonrası commit görünmüyor | BLOCKED / yerel çalışma kanıtı gerekli |
-| 2026-12-15 | ChatGPT + GitHub kontrolü | Ortak kontrol sistemi ve yol haritası | Kontrol belgeleri oluşturuldu; ürün koduna dokunulmadı | GitHub dosyaları doğrulanacak | Bu dosyaların commit'leri | DONE (docs-only) |
+| 2026-12-15 | ChatGPT + GitHub kontrolü | Ortak kontrol sistemi ve yol haritası; aktif dalı tespit | Kontrol belgeleri oluşturuldu; kullanıcı aktif dalı `feat/poster-a0-a3` olarak doğruladı | GitHub branch compare: main'den 4 geride / 0 ileride | Kontrol dokümanı commit'leri; branch compare | PARTIAL — OpenHands yerel diff bekleniyor |
 
 ## Her gün kullanılacak kayıt şablonu
 
