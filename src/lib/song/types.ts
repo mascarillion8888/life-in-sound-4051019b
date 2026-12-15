@@ -1,6 +1,21 @@
 import { isPeriod, type Period } from "../art/listenerPeriod";
 
 /**
+ * Every provider slug the app can persist. Single source of truth for both the
+ * `Song` type and runtime validation: the encounter layer checks this list
+ * instead of accepting any non-empty string (ADR-04).
+ */
+export const PROVIDERS = ["musicbrainz", "itunes", "spotify", "manual"] as const;
+
+/** One known provider slug. */
+export type SongProvider = (typeof PROVIDERS)[number];
+
+/** True only for a known provider slug. */
+export function isProvider(value: unknown): value is SongProvider {
+  return typeof value === "string" && (PROVIDERS as readonly string[]).includes(value);
+}
+
+/**
  * Provider-neutral Song model.
  *
  * The external music provider (iTunes Search API today; "musicbrainz" survives
@@ -18,7 +33,7 @@ export type Song = {
    * or "musicbrainz" (legacy — only in journeys persisted before the provider/
    * switch; kept so old rows remain type-valid).
    */
-  provider: "musicbrainz" | "itunes" | "spotify" | "manual";
+  provider: SongProvider;
   /** Provider-specific identifier (iTunes trackId, legacy MusicBrainz MBID, or a generated UUID for manual entries). */
   providerId: string;
   /** Display title (track/recording name, or a user-typed string). Always present. */

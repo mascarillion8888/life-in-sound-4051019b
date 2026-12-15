@@ -252,6 +252,369 @@ Mevcut desen birebir izlenir (`CURRENT`: `cards` tablosu + private
 > **Not:** Migration **yazılmaz**; şema onayı beklenir (STATE "onay olmadan
 > migration yok").
 
+### 4.4 Music Encounter veri sözleşmesi — **AŞAMA 3C: ONAYLANDI (2026-12-10)**
+
+> **Durum:** Aşama 3C (analiz) ve 3C-Düzeltme (netleştirme) **kapandı**; sözleşme
+> sahibi tarafından onaylandı. **Aşama 3D'nin 1–6. adımları uygulandı ve
+> denetlendi** (§4.5); 7. adım (storage / çift yazım / merge / migration)
+> **başlamadı**. Bu bölüm sözleşmeyi kaydeder; uygulama davranışı §4.5'tedir.
+
+#### 4.4.1 Hiyerarşi
+
+`Journey → Stage[8] → MusicEncounter[0..n] → TrackRef[1..n]`
+
+- Sekiz soru/aşama kimliği **değişmez** (`questions.ts`, `LifeCard.songIndex`).
+- Bir aşama **sıfır veya daha fazla** encounter içerebilir.
+- Bir encounter **bir veya daha fazla** şarkı (`TrackRef`) içerebilir.
+- Aynı şarkı farklı yaşlarda önemli olduysa **iki ayrı encounter** olarak temsil
+  edilir; ekstra "recurrence" alanı yoktur.
+
+#### 4.4.2 Korunan kararlar (16)
+
+| # | Karar |
+| --- | --- |
+| 1 | Sekiz soru ve aşama kimliği korunur. |
+| 2 | Aşama başına 0..n encounter. |
+| 3 | Encounter başına 1..n şarkı. |
+| 4 | Encounter yaşı **kullanıcı beyanıdır**; şarkı çıkış yılı değildir. |
+| 5 | Yaş modeli `exact \| range \| unknown` (discriminated union). |
+| 6 | `story` ve `emotion` ayrı, **opsiyonel** kullanıcı alanları. |
+| 7 | Kullanıcı / provider / türetilmiş / AI verisi ayrı katmanlarda. |
+| 8 | `TrackRef`, mevcut `Song` sözleşmesiyle uyumlu. |
+| 9 | Şarkı kimliği `(provider, providerId)`. |
+| 10 | `provider` ve `providerId` **zorunlu**; manuel şarkı `provider:"manual"` + UUID. |
+| 11 | `period` **şarkı seviyesinde** kalır; encounter'a taşınmaz. |
+| 12 | Eski kayıtların encounter yaşı `unknown`. |
+| 13 | Poster v1/v2 sözleşmeleri ve golden testleri korunur. |
+| 14 | İlk saklama: additive `journeys.encounters` JSONB. |
+| 15 | `cards` tablosu encounter deposu **değildir**. |
+| 16 | Arşiv sistemi kapsam dışı. |
+
+#### 4.4.3 Dört düzeltme (3C-Düzeltme)
+
+**D1 — `songs` / `encounters` çift yazımı**
+- `encounters` esas veri kaynağı olacak; `songs` geriye dönük uyum için korunur.
+- Okuma kuralı: aşamada `encounters` varsa **o kazanır**; `songs` yalnız o
+  aşamada `encounters` yoksa okunur. (Alanın hiç yokluğu ile açıkça
+  boşaltılması arasındaki ayrım için bkz. §4.5.1.)
+- Yazma kuralı: eski kod yolları `songs`'a yazmaya devam ettiği sürece, aynı
+  aşamanın encounter'ı **tek bir yardımcıdan** güncellenir (3D'de uygulanacak;
+  bugün böyle bir kod **yok**).
+- İki alanın sessizce farklılaşması kabul edilmez: fark tespit edilirse
+  diagnostic üretilir; `period` farkı `(provider, providerId)` kimliğiyle ve
+  yerel-kazanır kuralıyla çözülür (`withLocalPeriods` deseni).
+- Zorunlu testler: "yalnız songs", "yalnız encounters", "ikisi uyumlu",
+  "ikisi farklı", "local ≠ remote".
+
+**D2 — Aşama kimliği tutarlılığı**
+- `Record<number, MusicEncounter[]>` anahtarı esastır.
+- Normalizasyonda `stageQuestionId` **kayıt anahtarından türetilir**.
+- Uyuşmazlık sessizce yok sayılmaz; normalize sonucu bir `diagnostics` listesi
+  ile raporlanır.
+
+**D3 — Yaş doğrulama**
+- `exact.value >= 0`; `range.from >= 0`; `range.to >= range.from`.
+- Geçersiz yaş **tahmin edilerek düzeltilmez**; `{ kind: "unknown" }`'a normalize edilir.
+- Maksimum yaş sınırı **ürün kararı değildir**; sabit bir üst sınır uydurulmaz.
+
+**D4 — `uniformPeriod`**
+- `uniformPeriod?: never` nihai sözleşmeden **çıkarıldı**.
+- Yalnız adapter sunum çıktısı olabilir; **kalıcı veriye girmez**.
+- "Provider'sız kayıt" ifadesi kullanılmaz: manuel kayıt da `provider:"manual"`
+  ve UUID ile kimliklendirilir.
+
+#### 4.4.4 Katman ayrımı
+
+| Katman | İçerik | Saklanır? |
+| --- | --- | --- |
+| **Kalıcı kullanıcı verisi** | Journey, 8 Stage kimliği, encounter kayıtları, `EncounterAge`, `story`, `emotion`, `TrackRef[]`, her track'in `period`'u | ✅ |
+| **Adapter çıktısı** | `StageContract[8]`, `TimelineEntry[]`, `sortKey`, `upperKey`, `precision`, `unplaced`, `coverage`, opsiyonel `uniformPeriod` | ❌ |
+| **Poster/anlatı** | `Arc`, `EmotionalTimeline`, `NarrativeLayer`, AI lore, kompozisyon verileri | ❌ |
+
+**AI önbellek istisnası (mevcut desen):** `Song.mood` (LLM) ve `cards.lore`
+(LLM) bugün kalıcıdır. Aynı gerekçeyle AI lore önbelleklenebilir; ancak
+**kullanıcı anısı gibi sunulamaz** (`isPersonal:false` sınırı korunur).
+
+**Duygusal eğri:** `EmotionalTimeline` **kanonik** kaynaktır; gerçek
+`EmotionalNode` tipi kullanılır. `PoeticAnalysis.emotionalCurve` yalnız
+`source:"stage-template"` fallback'idir. `unknown[]` gibi belirsiz tip
+önerilmez.
+
+#### 4.4.5 Taslak sözleşme (`TASARIM` — projeye yazılmadı)
+
+```ts
+// TASARIM — projeye yazılmadı
+type EncounterAge =
+  | { kind: "exact"; value: number }
+  | { kind: "range"; from: number; to: number }
+  | { kind: "unknown" };
+
+type TrackRef = {
+  provider: Song["provider"]; providerId: string;
+  title: string; artist: string;
+  album: string | null; artworkUrl: string | null;
+  releaseYear: number | null; isrc: string | null;
+  verified?: true;               // yalnız provider doğruladıysa
+  period?: Period;               // şarkı seviyesinde
+  genre?: string | null; mood?: string | null;
+};
+
+type MusicEncounter = {
+  id: string; stageQuestionId: number;
+  age: EncounterAge;             // kullanıcı beyanı
+  story?: string; emotion?: string;
+  tracks: TrackRef[];            // ≥1
+};
+
+type JourneyProgress = {
+  current: number;
+  answers: Record<number, string>;
+  songs: Record<number, Song>;                    // DEĞİŞMEZ
+  encounters?: Record<number, MusicEncounter[]>;  // YENİ (additive)
+};
+```
+
+#### 4.4.6 Geriye dönük uyumluluk
+
+- `encounters` yoksa `songs`'tan aşama başına **tek encounter** sentezlenir;
+  `age: { kind: "unknown" }`, `story`/`emotion` boş.
+- Eski `provider:"musicbrainz"` kayıtlar `TrackRef` olarak geçerlidir.
+- Poster v1/v2 sözleşmeleri ve golden fixture'ları (`poster-plan-8.json`,
+  `poster-plan-portal-8.json`) **değişmez**; çok track'li model v3 olarak eklenir.
+
+### 4.5 3D uygulaması — Music Encounter motoru (1–6. adımlar) — **UYGULANDI (2026-12-10)**
+
+> **Durum:** 1–6. adımlar uygulandı ve bağımsız denetimden geçti. Kod:
+> `src/lib/encounters.ts` (tipler, normalizasyon, legacy köprüsü) ve
+> `src/lib/journeyContract.ts` (saf adapter). Testler: `encounters.test.ts` ve
+> `journeyContract.test.ts` (72 test). **7. adım (storage / çift yazım /
+> merge / migration) BAŞLAMADI.**
+
+#### 4.5.1 `encounters` varlık (presence) semantiği
+
+`resolveEncounters` (`encounters.ts:401-429`) alanın **varlığını** anlam taşıyan
+bir sinyal olarak kullanır; `normalizeEncounters` sonucu `present` bayrağını
+taşır (`encounters.ts:88-93`, `:310-356`).
+
+| Girdi | `present` | Davranış |
+| --- | --- | --- |
+| `undefined` / `null` | `false` | Tüm aşamalar legacy `songs`'tan sentezlenir |
+| `{}` veya `[]` | `true` | Açık temizleme; legacy fallback **yok** |
+| `{ 1: [] }` | `true` | Aşama 1 boş kalır; anahtarsız aşamalar legacy |
+| `{ 1: [encounter] }` | `true` | Aşama 1'de encounters otoriter; anahtarsız aşamalar legacy |
+| Geçersiz payload (`"x"`, `42`) | `true` | Boş kabul edilir, fallback yok, **diagnostic yok** (§4.5.7) |
+
+- Aşama anahtarı **varsa** (boş liste dahi) o aşamada encounters otoriterdir;
+  eski şarkı geri getirilmez.
+- Aşama anahtarı **yoksa** legacy `songs` fallback kullanılabilir.
+- Boş aşama listesi haritada **korunur** (`encounters.ts:350-352`); böylece
+  "açıkça boşaltıldı" ile "hiç yoktu" ayrımı normalizasyonda kaybolmaz.
+- **Amaç:** eski journey'lerin (`songs` only) verisini kaybetmemek **ve** yeni
+  depoda silinen kayıtları diriltmemek. İki kural çelişmez: fallback kararı
+  aşama anahtarı bazında verilir; üst düzey `present` yalnız "depo otoriter mi"
+  sorusunu yanıtlar.
+
+#### 4.5.2 Encounter kimliği
+
+- ID benzersizliği **stage bağlamındadır**: `used`/`reserved` kümeleri her aşama
+  için ayrı kurulur (`encounters.ts:331-338`).
+- Tüketiciler bir encounter'ı **`(stageQuestionId, encounterId)`** çiftiyle
+  tanımlamalıdır. `TimelineEntry` bu ikisini birlikte taşır
+  (`journeyContract.ts:29-40`). Aynı açık ID'nin farklı aşamalarda görünmesi
+  sözleşme ihlali değildir.
+- Otomatik ID `stage-<questionId>-<index>` biçimindedir; aşama içindeki **tüm
+  açık ID'ler önceden rezerve edilir**, böylece üretilen ID hiçbir açık ID'yi
+  alamaz (`encounters.ts:230-242`).
+- Aynı aşamada yinelenen açık ID'ler **silinmez veya birleştirilmez**: ilki
+  korunur, sonrakiler deterministik suffix alır (`same` → `same-2` → `same-3`)
+  ve `duplicate-id` diagnostic'i üretilir (`encounters.ts:207-213`).
+- Üretim deterministiktir: saat, rastgelelik veya dış duruma bağımlılık yoktur.
+
+#### 4.5.3 TrackRef normalizasyonu
+
+`normalizeTrackRef` (`encounters.ts:141-157`) `normalizeSong` ile aynı
+kuralları uygular:
+
+| Alan | Kural |
+| --- | --- |
+| `album`, `artworkUrl`, `isrc`, `genre`, `mood` | boş string (`""`) → `null` |
+| `releaseYear` | sonlu sayı değilse `null` |
+| `verified` | yalnız `true` ise taşınır |
+| `period` | yalnız geçerli `Period` ise taşınır |
+| `artist` | string değilse `""` (boş olabilir — manuel kayıt) |
+| `previewUrl` | **TrackRef dışında** (poster ses çalmaz) |
+
+#### 4.5.4 StageContract garantisi
+
+`composeJourneyContract` (`journeyContract.ts:102-146`) her durumda **sekiz**
+kanonik aşama üretir:
+
+- Verilen kartlar yalnız **kendi `songIndex` aşamasına** yerleşir; başka aşamaya
+  taşınmaz.
+- Eksik aşamalar kanonik kartla tamamlanır; kullanıcı kartı kaybolmaz.
+- `songIndex` 1–8 dışında veya `index !== songIndex - 1` ise kart
+  `invalid-card-stage` ile raporlanır ve atılır.
+- Aynı aşama iki kez verilirse **ilk kart kazanır**, `duplicate-card-stage`
+  raporlanır; davranış girdi sırasına göre deterministiktir.
+- 1–8 dışı encounter anahtarları `unknown-stage` ile raporlanır ve stage
+  listesine, timeline'a, coverage'a **girmez**.
+
+#### 4.5.5 Story ve emotion
+
+- String değerler `trim()` edilir.
+- Boş / yalnız boşluk içeren değerler alan olarak **eklenmez**.
+- String olmayan değerler `invalid-story` / `invalid-emotion` diagnostic'i
+  üretir; sessizce kaybolmaz (`encounters.ts:290-301`).
+- `null` / `undefined` "alan yok" sayılır; diagnostic üretilmez.
+- Otomatik hikâye/duygu **tahmini yapılmaz**; yaş da tahmin edilmez.
+
+#### 4.5.6 Diagnostic kodları (kodda tanımlı olanlar)
+
+`EncounterDiagnosticCode` (`encounters.ts:65-78`):
+
+| Kod | Anlam |
+| --- | --- |
+| `invalid-stage-key` | Anahtar tam sayı değil veya `< 1` |
+| `invalid-stage-value` | Aşama değeri dizi değil |
+| `invalid-encounter` | Encounter nesnesi değil |
+| `invalid-age` | Yaş geçersiz; `{ kind: "unknown" }`'a normalize edildi |
+| `invalid-track` | Track geçersiz; atıldı |
+| `empty-encounter` | Geçerli track kalmadı; encounter atıldı |
+| `stage-mismatch` | Kayıttaki `stageQuestionId` anahtarla uyuşmuyor |
+| `unknown-stage` | 1–8 dışı encounter anahtarı |
+| `duplicate-id` | ID çakışması; deterministik suffix atandı |
+| `invalid-story` | `story` string değil |
+| `invalid-emotion` | `emotion` string değil |
+| `invalid-card-stage` | Kartın `songIndex` / `index` değeri geçersiz |
+| `duplicate-card-stage` | Aynı aşama için ikinci kart verildi |
+
+#### 4.5.7 Açık riskler ve 7. adım gereksinimleri
+
+1. **Geçersiz üst düzey payload:** `encounters: "x"` gibi bozuk bir değer
+   `present: true` sayılır, boş kabul edilir ve **diagnostic üretmez**
+   (`encounters.ts:315-317`). Bu, legacy şarkıları sessizce bastırabilir.
+   Davranış burada belgelenmiştir; düzeltme 7. adım kapsamındadır.
+2. **Kısmi harita:** Anahtarı olmayan aşamalar legacy `songs`'a düşer. 7. adımın
+   yazma stratejisi ya sekiz anahtarın tamamını yazmalı ya da düzenlenen
+   aşamanın `songs` kaydını temizlemelidir; aksi hâlde eski veri görünmeye
+   devam eder.
+3. **Duplicate ID suffix'leri:** `same-2` gibi suffix'ler henüz
+   kalıcılaştırılmıyor (geri yazım yok). ID stabilitesi için kalıcılaştırma
+   kararı 7. adımda verilmelidir.
+4. **`mergeJourneys`:** Mevcut uygulama journey'i bütün olarak seçer
+   (`journey-storage.ts:156-169`); encounters'ı koruyacak alan bazlı birleştirme
+   7. adımda ayrıca tasarlanmalıdır.
+5. **Sekiz stage yazma stratejisi:** Yeni depoya yazarken sekiz aşamanın
+   tamamının mı yoksa yalnız düzenlenen aşamanın mı yazılacağı 7. adımda
+   kesinleştirilmelidir.
+
+### 4.6 Aşama 7 mimari kararları (7.0) — **ONAYLANDI (2026-12-10)**
+
+> **Durum:** Kararlar sahibi tarafından onaylandı. **Hiçbiri uygulanmadı.**
+> Bu bölüm 7.1 ve sonraki adımların bağlayıcı çerçevesidir; kod, migration veya
+> şema değişikliği içermez. Mevcut davranış §4.4 ve §4.5'teki gibidir. Her alt
+> adım (7.1–7.8) **ayrı onay** gerektirir.
+
+#### 4.6.1 Ana storage
+
+- Encounter verisinin ana kalıcı kaynağı **`journeys.encounters` JSONB**
+  olacaktır (7.1/7.2'de uygulanacak). Bugün böyle bir kolon **yoktur** ve
+  `encounters` hiçbir kalıcı yazma yolunda değildir (§4.5.7).
+- `songs` geçiş dönemi boyunca geriye uyumluluk için korunur.
+- `cards` tablosu encounter deposu **değildir**: mevcut `cards` yalnız kart
+  resmi + lore durumu taşır (`0003_cards.sql:16-47`).
+
+#### 4.6.2 Merge granülerliği
+
+- İlk storage entegrasyonunda merge **stage düzeyindedir** (7.6).
+- Farklı cihazlarda farklı stage'lerde yapılan değişiklikler birbirini silmez.
+- Aynı stage'de çakışmada **daha yeni stage güncellemesi** kazanır.
+- Encounter düzeyinde bağımsız merge ilk sürümün kapsamı **dışındadır**.
+- Eşit güncelleme zamanları için deterministik bir bağlayıcı kural gereklidir;
+  kuralın kendisi 7.1'de belirlenecektir.
+- **Not:** Bugünkü `mergeJourneys` journey düzeyinde seçim yapar
+  (`journey-storage.ts:156-169`). Bu karar onu değiştirecektir; mevcut davranışı
+  tarif etmez.
+
+#### 4.6.3 Stage güncelleme bilgisi
+
+- Her stage için güncelleme bilgisi tutulacaktır (7.1/7.6).
+- Bu bilginin JSONB içindeki **kesin alan adı ve fiziksel temsili henüz
+  kararlaştırılmamıştır** (§4.6.10).
+- Cihaz saatleri hatalı veya sapmalı olabilir; saat sapması çakışma çözümünü
+  yanlış yöne çevirebilir.
+- **Yalnız istemci saatine dayanan çözümün sınırı:** saat geri alınırsa eski bir
+  yazım "yeni" görünebilir; iki cihazın saati farklıysa "son yazan" kaybetmeyebilir.
+  Sunucu tarafı zaman damgası veya mantıksal sayaç seçenekleri 7.1'de
+  değerlendirilecektir.
+
+#### 4.6.4 Boş stage ve silme
+
+- Bir stage'in encounter listesinin **boş olması geçerli ve anlamlıdır**.
+- Açıkça boş liste yazılması, o stage'in **temizlendiği** anlamına gelir.
+- **Eksik stage ile mevcut fakat boş stage ayrılır.** Bu kural §4.5.1 presence
+  semantiğiyle aynıdır ve bugün kodda uygulanmıştır (`encounters.ts:350-352`,
+  `:420-426`).
+- İlk sürümde encounter başına **tombstone kullanılmaz**.
+- Encounter düzeyinde bağımsız senkronizasyon gerekirse tombstone konusu yeniden
+  değerlendirilir.
+
+#### 4.6.5 Sekiz stage yazımı
+
+- İlk entegrasyonda **sekiz kanonik stage birlikte** yazılır.
+- Yalnız değişen stage'i yazmaya dayalı kısmi güncelleme ilk sürümün kapsamı
+  dışındadır.
+- Amaç: kısmi harita ve legacy fallback belirsizliğini azaltmak.
+
+#### 4.6.6 Legacy `songs` uyumluluğu
+
+- `songs`, poster v1/v2 ve geçiş dönemi uyumluluğu için korunur.
+- `encounters` ana kaynaktır.
+- `songs` ile `encounters` **ayrı kod yollarında bağımsız güncellenmez**;
+  dönüşüm tek ve merkezi bir yardımcıdan geçer (D1'in uygulanması, 7.5).
+- **Kayıpsızlık sınırı:** çok şarkılı encounter yapısı, eski tek şarkılı `songs`
+  modeline **kayıpsız çevrilemez**. Legacy görünüm bir temsil seçimidir; hangi
+  şarkının temsil edileceği 7.1 teknik tasarımında kesinleşecektir.
+- Poster v1/v2 mevcut `songs` sözleşmesini kullanmaya devam eder
+  (`posterModel.ts:177`).
+
+#### 4.6.7 Eski verilerin backfill edilmesi
+
+- Eski `songs` kayıtları migration sırasında encounter formatına dönüştürülür.
+- Migration'ın bütün eski kayıtlara körlemesine boş `{}` yazması **kabul
+  edilmez**.
+- Eski şarkılar kaybolmadan yeni modele aktarılır.
+- Gerçekten boş stage ile henüz migrate edilmemiş eski kayıt ayrıştırılır.
+- Backfill **idempotent** olmalıdır; tekrar çalıştırıldığında veriyi çoğaltmaz.
+- Kesin SQL, dönüşüm ve hata/rollback stratejisi 7.1 tasarımına bırakılmıştır.
+
+#### 4.6.8 Life Feed ve reset
+
+- Life Feed'in mevcut davranışı bu aşamada değiştirilmez (`life-feed.ts`).
+- `graduateToLifeFeed` için encounter aktarımı **ayrı bir karardır** (§4.6.10).
+- Mevcut reset davranışı korunur (`reset-session.ts:30-37`).
+- Reset, arşiv veya geçmiş kayıt sistemi bu aşamanın kapsamına alınmaz.
+
+#### 4.6.9 Poster v3
+
+- Poster v3 ileride **`JourneyContract.stages`** ve çok şarkılı encounter
+  modelini tüketecektir.
+- Renderer entegrasyonu storage geçişinden **ayrı** tutulur.
+- v1/v2 golden fixture'ları (`poster-plan-8.json`, `poster-plan-portal-8.json`)
+  bu geçişte gereksiz yere değiştirilmez.
+
+#### 4.6.10 Açık teknik kararlar (henüz karar değil)
+
+| # | Açık konu | Kapanacağı adım |
+| --- | --- | --- |
+| 1 | Stage güncelleme bilgisinin kesin JSONB alan yapısı | 7.1 |
+| 2 | Cihaz saatleri arasındaki sapmanın nasıl ele alınacağı | 7.1 |
+| 3 | Eşit güncelleme zamanında deterministik bağlayıcı kural | 7.1 |
+| 4 | Legacy `songs` görünümünün çok şarkılı encounter'lardan üretimi | 7.1 |
+| 5 | Backfill'in kesin SQL'i ve hata/rollback stratejisi | 7.1 |
+| 6 | Eski istemcinin local cache'e yazarken `encounters`'ı düşürmesine karşı koruma | 7.3 |
+| 7 | `graduateToLifeFeed` encounter aktarımının gerekip gerekmediği | 7.7 |
+
 ---
 
 ## 5. Mimari uyum (değişmez kararlar)

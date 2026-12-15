@@ -807,6 +807,16 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 15. **F1 asset audit CI'da değil** — `npm run audit:assets` benzeri script + CI adımı önerilir (ayrı iş; bu turda eklenmedi).
 16. **Tek poster hattı kararı** (S1/S2/S6 arasından) + **AI ana poster** (§1b.3) + **ANA_YASA §9 uyumlandırması** — ayrı mimari iş; S2 güvenlik PR'ı (kota/authz/single-flight) ön koşul.
 17. **Eksik dönem assetleri** (1960s–70s, 2000s–20s; 9 genre'de 1990s boşluğu) — üretim kullanıcıda; kod beklemez (§1b.2).
+18. **3D — Music Encounter motoru** (2026-12-10): sözleşme ONAYLI (§4.4); **1–6. adımlar uygulandı ve bağımsız denetimden geçti** — `src/lib/encounters.ts` + `src/lib/journeyContract.ts` + 2 test dosyası (72 test), ayrıntı `CINEMATIC_LIFE_POSTER.md` §4.5. **7.0 mimari kararları onaylandı ve §4.6'ya işlendi** (ana storage, stage düzeyi merge, boş stage/silme, 8 stage yazımı, legacy mirror, backfill, Life Feed/reset, poster v3); açık teknik kararlar §4.6.10'da.
+19. **7.1–7.8 uygulama sırası** (her adım **ayrı onay** gerektirir; 7.0 bu adımları onaylamaz):
+    - **7.1** — Migration ve backfill teknik tasarımı (SQL, stage güncelleme alanı, saat sapması, eşitlik bağlayıcısı, rollback).
+    - **7.2** — Type contract güncellemeleri (`JourneyProgress`, `JourneyRow`, `JourneyUpsert`).
+    - **7.3** — Local ve remote okuma entegrasyonu (`loadJourney`, `toProgress`; eski istemci cache koruması).
+    - **7.4** — Yazma entegrasyonu (`saveRemoteJourney`, `journey.tsx` save effect).
+    - **7.5** — Kontrollü legacy mirror (`songs` ↔ `encounters` tek merkezi yardımcı).
+    - **7.6** — Stage düzeyinde merge (`mergeJourneys` yeniden tasarımı).
+    - **7.7** — Life Feed/reset uyumu (`graduateToLifeFeed` encounter kararı).
+    - **7.8** — Poster v3 veri modeli adaptörü (renderer ayrı).
 
 ---
 
@@ -878,6 +888,51 @@ Sanatçı düzeyi üst-üste binmeler ileride music map işinde manuel ele alın
 ---
 
 ## 8. Devir Kaydı (son commit'ler)
+
+> **GÜNCEL DURUM (2026-12-14 — A2-3 / A2-4):** `0006_journey_encounters.sql`
+> eklendi; dosyanın başına/sonuna **açık `BEGIN;` / `COMMIT;`** eklendi
+> (SHA-256 `f65ab67b8b2cd8d419a17d3129f71d513ba4f200691d1250ce7047b4ffb34da8`;
+> diğer SQL mantığı değişmedi). Local doğrulama: **Supabase CLI 3.6.0 +
+> PostgreSQL 17** ile `supabase db reset` üzerinden 0001–0006 zinciri **PASS** —
+> kolonlar/default'lar, 3 CHECK constraint, INSERT+UPDATE trigger, backfill,
+> P0-1 fail-closed, rev/`appliedAt`, `SHARE ROW EXCLUSIVE` kilidi ve rollback
+> doğrulandı (A2-3). **Remote staging/production doğrulaması YAPILMADI**;
+> uzak bağlantı kurulmadı, migration uzakta çalıştırılmadı. A2-4 koşulları
+> hâlâ **AÇIK** (C1–C8): staging projesi/PG sürümü, uzak migration history ve
+> drift, backup/PITR, staging verisi, yazma durdurma prosedürü. C7 tamamlandı
+> (`.env.example` içindeki `OPENROUTER_API_KEY` boşaltıldı; anahtar git
+> geçmişinde → **rotasyon gerekli**). C8 tamamlandı
+> (`docs/TECH/MIGRATIONS.md`). 7.1–7.8 planı geçerli; 7.1 (migration) bu turda
+> kısmen tamamlandı, 7.2+ başlamadı.
+
+> **KAPANAN (2026-12-10 — Aşama 7.0):** Storage ve merge mimari kararları
+> onaylandı ve `docs/architecture/CINEMATIC_LIFE_POSTER.md` §4.6'ya işlendi:
+> ana kaynak `journeys.encounters` JSONB; stage düzeyi merge; boş liste = açık
+> silme; ilk sürümde tombstone yok; sekiz stage birlikte yazılır; `songs`
+> kontrollü mirror olarak korunur; backfill idempotent olmalı; Life Feed/reset
+> değişmez; poster v3 ayrı. **Kod/migration/SQL değişikliği YOK.** 7 açık teknik
+> karar §4.6.10'da. 7.1–7.8 sırası §6 madde 19'da; her adım ayrı onay ister.
+> *(2026-12-14 güncellemesi: bu not 7.0 kararının kapsamı için geçerlidir;
+> `0006` migration'ı A2-3'te ayrıca eklendi — bkz. yukarıdaki GÜNCEL DURUM bloğu.)*
+
+> **KAPANAN (2026-12-10 — Aşama 3D / 1–6):** Music Encounter motoru uygulandı:
+> `src/lib/encounters.ts` (tipler, normalizasyon, presence semantiği, ID çakışma
+> koruması, legacy köprüsü) + `src/lib/journeyContract.ts` (saf adapter, sekiz
+> StageContract, timeline, coverage) + 2 test dosyası (**72 test**). Bağımsız
+> denetim: 72/72 hedefli, **1443 passed / 2 skipped** tam suite, `tsc` 0, eslint 0.
+> Davranış `CINEMATIC_LIFE_POSTER.md` §4.5'te; açık riskler ve 7. adım
+> gereksinimleri §4.5.7'de. **7. adım BAŞLAMADI**: storage, çift yazım,
+> `mergeJourneys`, migration, poster v3 ve renderer değişmedi. Çalışma ağacında
+> 4 yeni dosya (untracked) + bu doküman değişiklikleri var; commit edilmedi.
+> *(2026-12-14 güncellemesi: "7. adım BAŞLAMADI" ifadesi 2026-12-10 anı için
+> geçerlidir; A2-3 ile `0006` migration'ı eklendi ve local doğrulandı, remote
+> uygulanmadı — bkz. yukarıdaki GÜNCEL DURUM bloğu.)*
+
+> **KAPANAN (2026-12-10 — Aşama 3C):** Music Encounter veri sözleşmesi onaylandı
+> ve `docs/architecture/CINEMATIC_LIFE_POSTER.md` §4.4'e işlendi (hiyerarşi,
+> 16 korunan karar, 4 düzeltme, katman ayrımı, taslak tip). Aşağıdaki
+> "BEKLEYEN (2026-12-09)" bloğu merge öncesi tarihsel kayıttır; PR #38 merge
+> edildi (`2a9df0e`).
 
 > **BEKLEYEN (2026-12-09 — SHA YOK, henüz commit edilmedi):** A0–A3 (G1, 15 dosya) +
 > F1 asset audit (G2, 2 dosya) + HANDOFF checkpoint (G3) çalışma ağacında hazır.
