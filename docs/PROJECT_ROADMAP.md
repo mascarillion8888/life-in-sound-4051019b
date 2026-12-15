@@ -23,12 +23,13 @@ flowchart TD
 ## Aşamalar ve kabul kriterleri
 
 ### 0 — Ortak kontrol ve branch disiplini
-**Durum: Başlatıldı; dal kararı bekliyor.**
+**Durum: Kontrol merkezi kuruldu; aktif çalışma dalı `feat/poster-a0-a3` olarak kullanıcı tarafından seçildi.**
 
 - Tek kontrol noktası: `docs/PROJECT_CONTROL.md`
 - Kronoloji: `docs/PROJECT_CHRONOLOGY.md`
 - Her oturum başlangıçta aynı kayıtları okur.
-- Tek aktif geliştirme dalı seçilir; README / STATE / HANDOFF çelişkisi giderilir.
+- Aktif çalışma dalı `feat/poster-a0-a3` olarak belirlendi. README / STATE / HANDOFF içindeki eski branch metinleri sonraki dokümantasyon senkronunda düzeltilir.
+- GitHub remote branch main'den 4 commit geride / 0 ileride; OpenHands yerel diff henüz doğrulanmadı.
 - Kabul: tüm AI oturumları aynı branch ve SHA'yı raporlar; eski/yerel işin durumu açıkça görünür.
 
 ### 1 — 8 soruluk Journey ve Results
@@ -76,8 +77,8 @@ flowchart TD
 
 ## Öncelik sırası — bundan sonra
 
-1. Dal uyuşmazlığını kullanıcı kararıyla çöz.
-2. OpenHands'te son bir haftada kalmış yerel değişiklikleri branch/working tree/diff üzerinden kurtar; GitHub'da olmayanı tamamlanmış sayma.
+1. `feat/poster-a0-a3` üzerindeki OpenHands yerel değişikliklerini `git status` / `git diff` / `git log` ile kurtar ve kayda al.
+2. Yerel değişikliklerin güvenli checkpoint'ini kullanıcı onayıyla GitHub'a aktar; main'den gelen 4 commit farkını ancak yerel çalışma güvenceye alındıktan sonra çöz.
 3. Poster'ın tek kanonik renderer'a entegrasyonunu tamamla.
 4. Journey → Results → Poster uçtan uca tarayıcı doğrulaması.
 5. Kullanıcı görsel onayı.
