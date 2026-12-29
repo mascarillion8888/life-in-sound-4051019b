@@ -102,7 +102,6 @@ export function QuizCard({
     onPeriodChange?.(next);
   };
 
-  const art = useCardArtwork(song, { cardIndex: card.index });
   const templateUrl = templateFile ? cardTemplateUrl(templateFile) : undefined;
   const { value: encounterAge, discoveredLater } = resolveEncounterAge({
     ageRange: card.ageRange,
@@ -111,6 +110,16 @@ export function QuizCard({
     // Only a listener-chosen period overrides the band; until then the band's
     // midpoint is the encounter age, exactly as before.
     period: hasChosen ? period : null,
+  });
+  const genre = song ? `${song.title} ${song.artist} ${song.album ?? ""}` : null;
+  const mood = (song as { mood?: string | null } | null)?.mood ?? null;
+  const art = useCardArtwork(song, {
+    cardIndex: card.index,
+    birthYear,
+    encounterAge,
+    discoveredLater,
+    genre,
+    mood,
   });
   // The chip always shows the effective period (the listener's choice, or the
   // band's default period). Once the user chooses, the meta line shows the
@@ -125,7 +134,7 @@ export function QuizCard({
     birthYear,
     mood: (song as { mood?: string | null } | null)?.mood ?? null,
     cardIndex: card.index,
-    genre: song ? `${song.title} ${song.artist} ${song.album ?? ""}` : null,
+    genre,
     language,
   });
   const coverUrl = song?.artworkUrl ?? null;
@@ -142,7 +151,6 @@ export function QuizCard({
     : null;
 
   const sequence = (copy as { sequence?: string } | null)?.sequence ?? "";
-  const mood = (song as { mood?: string | null } | null)?.mood ?? null;
   const year = song?.releaseYear ?? null;
   const eraValue = year ? `${Math.floor(year / 10) * 10}s` : card.ageRange;
   // Placeholder score: deterministic 6–10 from the track identity.
