@@ -10,6 +10,7 @@ import { getSupabase } from "@/lib/supabase/client";
 import type { Song } from "@/lib/song/types";
 
 import { generateCardArtwork } from "./cardArtwork.server";
+import { buildMultidimensionalPrompt, cardArtworkSceneForGenre, type CardEncounter } from "./cardBlueprint";
 
 const CARD_ART_STORAGE_KEY = "soundmap.card-art.v1";
 const MAX_PERSISTED_PAINTINGS = 12;
@@ -61,7 +62,15 @@ export function __clearCardArtworkMemoryCache(): void {
 
 export function useCardArtwork(
   song: Song | null,
-  context: { cardIndex?: number } = {},
+  context: {
+    cardIndex?: number;
+    birthYear?: number | null;
+    encounterAge?: number | null;
+    discoveredLater?: boolean;
+    genre?: string | null;
+    userMemory?: string | null;
+    mood?: string | null;
+  } = {},
 ): { imageUrl: string | null; status: CardArtworkStatus } {
   const key = song ? cardArtworkKey(song) : "";
   const artist = song?.artist ?? "";
@@ -69,6 +78,29 @@ export function useCardArtwork(
   const album = song?.album ?? null;
   const releaseYear = song?.releaseYear ?? null;
   const cardIndex = context.cardIndex;
+  const encounter: CardEncounter = {
+    artist,
+    songTitle: title,
+    birthYear: context.birthYear ?? null,
+    encounterAge: context.encounterAge ?? null,
+    discoveredLater: context.discoveredLater ?? false,
+    genre: context.genre ?? null,
+    userMemory: context.userMemory ?? null,
+    mood: context.mood ?? null,
+    releaseYear,
+    cardIndex,
+  };
+  const promptOverride = buildMultidimensionalPrompt(encounter);
+  const sceneOverride = cardArtworkSceneForGenre(encounter);
+  const promptCacheId = (() => {
+    let hash = 2166136261;
+    const value = promptOverride + "::" + sceneOverride;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16);
+  })();
   const [userId, setUserId] = useState("");
   const [state, setState] = useState<{
     key: string;
@@ -105,7 +137,7 @@ export function useCardArtwork(
     };
   }, []);
 
-  const scopedKey = userId && key ? `${userId}::${key}` : "";
+  const scopedKey = userId && key ? `${userId}::${key}::${promptCacheId}` : "";
 
   useEffect(() => {
     if (!key) {
@@ -142,7 +174,18 @@ export function useCardArtwork(
         const session = (await supabase.auth.getSession()).data.session;
         if (!session || session.user.id !== userId) return fail();
         const out = await generateCardArtwork({
-          data: { trackKey: key, artist, title, album, releaseYear, cardIndex, accessToken: session.access_token },
+          data: {
+            trackKey: key,
+            artist,
+            title,
+            album,
+            releaseYear,
+            cardIndex,
+            aesthetic: context.genre ?? null,
+            promptOverride,
+            sceneOverride,
+            accessToken: session.access_token,
+          },
         });
         if (!active) return;
         if (out.image) {
@@ -160,11 +203,11 @@ export function useCardArtwork(
     return () => {
       active = false;
     };
-  }, [key, scopedKey, userId, artist, title, album, releaseYear, cardIndex]);
+  }, [key, scopedKey, userId, artist, title, album, releaseYear, cardIndex, context.genre, promptOverride, sceneOverride]);
 
   if (!song) return { imageUrl: null, status: "idle" };
   if (!scopedKey || state.key !== scopedKey) {
-    return { imageUrl: null, status: userId ? "loading" : "loading" };
+    return { imageUrl: null, status: "loading" };
   }
   return { imageUrl: state.imageUrl, status: state.status };
 }
