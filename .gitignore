@@ -64,3 +64,6 @@ scripts/test-openrouter-live.ts
 
 # lore-eval local output
 scripts/lore-eval-output.txt
+
+# Agent-local memory (OpenHands) — not project source
+.openhands/memory/
