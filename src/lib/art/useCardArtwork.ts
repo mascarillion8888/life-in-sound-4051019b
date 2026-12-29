@@ -10,7 +10,11 @@ import { getSupabase } from "@/lib/supabase/client";
 import type { Song } from "@/lib/song/types";
 
 import { generateCardArtwork } from "./cardArtwork.server";
-import { buildMultidimensionalPrompt, cardArtworkSceneForGenre, type CardEncounter } from "./cardBlueprint";
+import {
+  buildMultidimensionalPrompt,
+  cardArtworkSceneForGenre,
+  type CardEncounter,
+} from "./cardBlueprint";
 
 const CARD_ART_STORAGE_KEY = "soundmap.card-art.v1";
 const MAX_PERSISTED_PAINTINGS = 12;
@@ -127,7 +131,8 @@ export function useCardArtwork(
       return;
     }
     let active = true;
-    supabase.auth.getSession()
+    supabase.auth
+      .getSession()
       .then(async ({ data }) => {
         let session = data.session;
         if (!session) {
@@ -214,7 +219,19 @@ export function useCardArtwork(
     return () => {
       active = false;
     };
-  }, [key, scopedKey, userId, artist, title, album, releaseYear, cardIndex, context.genre, promptOverride, sceneOverride]);
+  }, [
+    key,
+    scopedKey,
+    userId,
+    artist,
+    title,
+    album,
+    releaseYear,
+    cardIndex,
+    context.genre,
+    promptOverride,
+    sceneOverride,
+  ]);
 
   if (!song) return { imageUrl: null, status: "idle" };
   if (!scopedKey || state.key !== scopedKey) {
