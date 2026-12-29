@@ -250,6 +250,34 @@ describe("generateCardArtworkCore", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it("deduplicates concurrent requests with the same user, track, scene and prompt", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    let resolveResponse: ((response: Response) => void) | undefined;
+    const fetchImpl = vi.fn().mockImplementation(
+      () => new Promise<Response>((resolve) => { resolveResponse = resolve; }),
+    );
+    const input = {
+      trackKey: "itunes:42",
+      artist: "Sting",
+      title: "Fragile",
+      promptOverride: "The same approved encounter prompt.",
+    };
+    const options = {
+      userId: "user-a",
+      sceneOverride: "gothic",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    };
+    const first = generateCardArtworkCore(input, options);
+    const second = generateCardArtworkCore(input, options);
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
+    resolveResponse?.(geminiImageOk());
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      "data:image/png;base64,d29ybGQ=",
+      "data:image/png;base64,d29ybGQ=",
+    ]);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it("does NOT share a cache entry when the track key differs (a manual ::card suffix would double-paint)", async () => {
     // Documents that the cache identity is trackKey+scene: if the card route
     // ever reintroduces a suffix, it generates a second painting. This is the
