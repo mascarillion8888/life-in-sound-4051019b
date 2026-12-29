@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ getUser: vi.fn(), rpc: vi.fn(), createClient: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getUser: vi.fn(),
+  rpc: vi.fn(),
+  createClient: vi.fn(),
+}));
 vi.mock("@supabase/supabase-js", () => ({ createClient: mocks.createClient }));
 
 import { authorizeCardGeneration } from "./generation-security.server";
@@ -9,9 +13,15 @@ describe("authorizeCardGeneration", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    mocks.getUser.mockReset().mockResolvedValue({ data: { user: { id: "anonymous-user-1" } }, error: null });
+    mocks.getUser.mockReset().mockResolvedValue({
+      data: { user: { id: "anonymous-user-1" } },
+      error: null,
+    });
     mocks.rpc.mockReset().mockResolvedValue({ data: true, error: null });
-    mocks.createClient.mockReset().mockImplementation(() => ({ auth: { getUser: mocks.getUser }, rpc: mocks.rpc }));
+    mocks.createClient.mockReset().mockImplementation(() => ({
+      auth: { getUser: mocks.getUser },
+      rpc: mocks.rpc,
+    }));
   });
   afterEach(() => vi.unstubAllEnvs());
 
