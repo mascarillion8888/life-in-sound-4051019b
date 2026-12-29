@@ -1,11 +1,19 @@
 /**
  * useCardArtwork — client side of the decoupled visual pipeline.
  *
- * Client cache entries are scoped to the authenticated Supabase user. The
- * server validates the session again before any image-provider request.
+ * Three cache tiers, all scoped to the authenticated Supabase user:
+ *   1. module memory map (cleared when the identity changes),
+ *   2. localStorage (entries keyed by user, so a shared device never shows
+ *      another account's painting),
+ *   3. the server's bounded memo.
+ *
+ * The hook never sends prompt text: the server derives the brief from the
+ * encounter fields below, so the route cannot be used as a general-purpose
+ * image generator. Concurrent mounts of the same card share one request.
  */
 import { useEffect, useState } from "react";
 
+import { ensureClientSession, resetClientSession } from "@/lib/supabase/session";
 import { getSupabase } from "@/lib/supabase/client";
 import type { Song } from "@/lib/song/types";
 
@@ -21,6 +29,8 @@ const MAX_PERSISTED_PAINTINGS = 12;
 
 export type CardArtworkStatus = "idle" | "loading" | "ready" | "unavailable";
 const MEMORY_CACHE = new Map<string, string>();
+/** One request per scoped key, even when several cards mount at once. */
+const INFLIGHT = new Map<string, Promise<string | null>>();
 
 export function cardArtworkKey(song: Song): string {
   if (song.provider === "manual" || !song.providerId) {
@@ -81,6 +91,14 @@ function writePersisted(key: string, image: string): void {
 
 export function __clearCardArtworkMemoryCache(): void {
   MEMORY_CACHE.clear();
+  INFLIGHT.clear();
+}
+
+/** Session-scoped memory entries for one identity only. */
+function clearMemoryForOtherUsers(userId: string): void {
+  for (const key of [...MEMORY_CACHE.keys()]) {
+    if (!key.startsWith(`${userId}::`)) MEMORY_CACHE.delete(key);
+  }
 }
 
 export function useCardArtwork(
@@ -101,51 +119,58 @@ export function useCardArtwork(
   const album = song?.album ?? null;
   const releaseYear = song?.releaseYear ?? null;
   const cardIndex = context.cardIndex;
+  const genre = context.genre ?? null;
+  const birthYear = context.birthYear ?? null;
+  const encounterAge = context.encounterAge ?? null;
+  const discoveredLater = context.discoveredLater ?? false;
+
   const encounter: CardEncounter = {
     artist,
     songTitle: title,
-    birthYear: context.birthYear ?? null,
-    encounterAge: context.encounterAge ?? null,
-    discoveredLater: context.discoveredLater ?? false,
-    genre: context.genre ?? null,
+    birthYear,
+    encounterAge,
+    discoveredLater,
+    genre,
     userMemory: context.userMemory ?? null,
     mood: context.mood ?? null,
     releaseYear,
     cardIndex,
   };
-  const promptOverride = buildMultidimensionalPrompt(encounter);
-  const sceneOverride = cardArtworkSceneForGenre(encounter);
+  // Client-side cache identity only — the server derives its own brief from
+  // the same fields and never accepts prompt text.
+  const promptIdentity = buildMultidimensionalPrompt(encounter);
+  const sceneIdentity = cardArtworkSceneForGenre(encounter);
 
   const [userId, setUserId] = useState("");
+  const [sessionReady, setSessionReady] = useState(false);
   const [state, setState] = useState<{
     key: string;
     imageUrl: string | null;
     status: CardArtworkStatus;
   }>({ key: "", imageUrl: null, status: "idle" });
 
-  // Resolve/create the anonymous Supabase identity and follow session changes.
+  // Resolve the shared session and follow identity changes. A new identity
+  // invalidates every in-memory painting of the previous one.
   useEffect(() => {
     const supabase = getSupabase();
     if (!supabase) {
       setUserId("");
+      setSessionReady(true);
       return;
     }
     let active = true;
-    supabase.auth
-      .getSession()
-      .then(async ({ data }) => {
-        let session = data.session;
-        if (!session) {
-          const signedIn = await supabase.auth.signInAnonymously();
-          session = signedIn.data.session;
-        }
-        if (active) setUserId(session?.user.id ?? "");
-      })
-      .catch(() => {
-        if (active) setUserId("");
-      });
+    void ensureClientSession().then((session) => {
+      if (!active) return;
+      setUserId(session?.userId ?? "");
+      setSessionReady(true);
+    });
+
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setUserId(session?.user.id ?? "");
+      if (!active) return;
+      resetClientSession();
+      const nextUserId = session?.user?.id ?? "";
+      clearMemoryForOtherUsers(nextUserId);
+      setUserId(nextUserId);
     });
     return () => {
       active = false;
@@ -153,13 +178,15 @@ export function useCardArtwork(
     };
   }, []);
 
-  const scopedKey = userId && key ? cardArtworkCacheKey(userId, key, promptOverride, sceneOverride) : "";
+  const scopedKey =
+    userId && key ? cardArtworkCacheKey(userId, key, promptIdentity, sceneIdentity) : "";
 
   useEffect(() => {
     if (!key) {
       setState({ key: "", imageUrl: null, status: "idle" });
       return;
     }
+    if (!sessionReady) return;
     if (!userId || !scopedKey) {
       setState({ key: "", imageUrl: null, status: "unavailable" });
       return;
@@ -185,29 +212,40 @@ export function useCardArtwork(
 
     void (async () => {
       try {
-        const supabase = getSupabase();
-        if (!supabase) return fail();
-        const session = (await supabase.auth.getSession()).data.session;
-        if (!session || session.user.id !== userId) return fail();
-        const out = await generateCardArtwork({
-          data: {
-            trackKey: key,
-            artist,
-            title,
-            album,
-            releaseYear,
-            cardIndex,
-            aesthetic: context.genre ?? null,
-            promptOverride,
-            sceneOverride,
-            accessToken: session.access_token,
-          },
-        });
+        const session = await ensureClientSession();
+        if (!session || session.userId !== userId) return fail();
+
+        let request = INFLIGHT.get(scopedKey);
+        if (!request) {
+          request = generateCardArtwork({
+            data: {
+              trackKey: key,
+              artist,
+              title,
+              album,
+              releaseYear,
+              cardIndex,
+              genre,
+              birthYear,
+              encounterAge,
+              discoveredLater,
+              accessToken: session.accessToken,
+            },
+          })
+            .then((out) => out.image ?? null)
+            .catch(() => null);
+          INFLIGHT.set(scopedKey, request);
+          void request.finally(() => {
+            if (INFLIGHT.get(scopedKey) === request) INFLIGHT.delete(scopedKey);
+          });
+        }
+
+        const image = await request;
         if (!active) return;
-        if (out.image) {
-          MEMORY_CACHE.set(scopedKey, out.image);
-          writePersisted(scopedKey, out.image);
-          setState({ key: scopedKey, imageUrl: out.image, status: "ready" });
+        if (image) {
+          MEMORY_CACHE.set(scopedKey, image);
+          writePersisted(scopedKey, image);
+          setState({ key: scopedKey, imageUrl: image, status: "ready" });
         } else {
           setState({ key: scopedKey, imageUrl: null, status: "unavailable" });
         }
@@ -223,14 +261,16 @@ export function useCardArtwork(
     key,
     scopedKey,
     userId,
+    sessionReady,
     artist,
     title,
     album,
     releaseYear,
     cardIndex,
-    context.genre,
-    promptOverride,
-    sceneOverride,
+    genre,
+    birthYear,
+    encounterAge,
+    discoveredLater,
   ]);
 
   if (!song) return { imageUrl: null, status: "idle" };
