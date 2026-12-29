@@ -33,6 +33,7 @@ import { runRole } from "@/lib/llm/orchestra";
 import { callOpenRouter } from "@/lib/openrouter.server";
 
 import { generateCardArtworkCore } from "./cardArtwork.server";
+import { authorizeCardGeneration } from "./generation-security.server";
 import {
   buildMultidimensionalPrompt,
   cardArtworkSceneForGenre,
@@ -80,8 +81,6 @@ export type GenerateCardOutput = {
   /** True when the card row + painting were persisted to Supabase. */
   persisted: boolean;
 };
-
-const DAILY_LIMIT = 20; // ported from card-studio's per-user quota
 
 /* -------------------------------------------------------------------------- */
 /* Lore                                                                        */
@@ -188,15 +187,6 @@ export async function persistCardCore(
     const userId = (await supabase.auth.getUser(token)).data.user?.id;
     if (!userId) return false;
 
-    // Daily quota — same rule as card-studio's DAILY_LIMIT, enforced here
-    // because RLS counts rows, not rate.
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { count } = await supabase
-      .from("cards")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", since);
-    if ((count ?? 0) >= DAILY_LIMIT) return false;
-
     const cardId = crypto.randomUUID();
     let imagePath: string | null = null;
 
@@ -274,6 +264,11 @@ export const generateCard = createServerFn({ method: "POST" })
     const encounter: CardEncounter = data;
     const scene = cardArtworkSceneForGenre(encounter);
     const prompt = buildMultidimensionalPrompt(encounter);
+    // Validate the caller and reserve quota before either LLM or image provider work.
+    const access = await authorizeCardGeneration(data.accessToken, data.trackKey, prompt);
+    if (!access) {
+      return { lore: "", image: null, scene, persisted: false };
+    }
 
     // Lore + painting are independent — run both, degrade each separately.
     // The painting uses the SAME trackKey as the artwork hook
@@ -292,7 +287,7 @@ export const generateCard = createServerFn({ method: "POST" })
         cardIndex: data.cardIndex,
         aesthetic: data.genre,
         promptOverride: prompt,
-      }),
+      }, { userId: access.userId }),
     ]);
 
     const persisted = await persistCardCore(data, lore, scene, image);
