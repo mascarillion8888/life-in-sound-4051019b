@@ -20,6 +20,7 @@
 import { useEffect, useState } from "react";
 
 import type { Song } from "@/lib/song/types";
+import { getSupabase } from "@/lib/supabase/client";
 
 import { generateCardArtwork } from "./cardArtwork.server";
 
@@ -130,10 +131,20 @@ export function useCardArtwork(
       // Era + genre context travels with the request so the server builds
       // the adaptive scene prompt (reggae wood / gothic candlelight / 80s
       // neon / jazz club) instead of one static aesthetic.
-      void generateCardArtwork({
-        data: { trackKey: key, artist, title, album, releaseYear, cardIndex },
-      })
-        .then((out) => {
+      void (async () => {
+        try {
+          const supabase = getSupabase();
+          if (!supabase) return fail();
+          let session = (await supabase.auth.getSession()).data.session;
+          if (!session) {
+            const signedIn = await supabase.auth.signInAnonymously();
+            session = signedIn.data.session;
+          }
+          const accessToken = session?.access_token;
+          if (!accessToken) return fail();
+          const out = await generateCardArtwork({
+            data: { trackKey: key, artist, title, album, releaseYear, cardIndex, accessToken },
+          });
           if (!active) return;
           if (out.image) {
             MEMORY_CACHE.set(key, out.image);
@@ -142,8 +153,10 @@ export function useCardArtwork(
           } else {
             setState({ key, imageUrl: null, status: "unavailable" });
           }
-        })
-        .catch(fail);
+        } catch {
+          fail();
+        }
+      })();
     } catch {
       fail();
     }
