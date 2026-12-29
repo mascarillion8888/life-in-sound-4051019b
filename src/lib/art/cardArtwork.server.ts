@@ -64,6 +64,8 @@ export type CardArtworkOutput = {
 
 /** Process-level cache — successes only (transient failures stay retryable). */
 const SERVER_ART_CACHE = new Map<string, string>();
+/** Concurrent identical requests share one provider call. */
+const SERVER_ART_INFLIGHT = new Map<string, Promise<string | null>>();
 
 /* -------------------------------------------------------------------------- */
 /* Dynamic scene selection — user preference, then genre, then era            */
@@ -388,32 +390,41 @@ export async function generateCardArtworkCore(
 
   const cached = SERVER_ART_CACHE.get(cacheKey);
   if (cached) return cached;
+  const pending = SERVER_ART_INFLIGHT.get(cacheKey);
+  if (pending) return pending;
 
-  const apiKey = getGeminiServerKey();
-  const fetchImpl = options.fetchImpl ?? fetch;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const generation = (async (): Promise<string | null> => {
+    const apiKey = getGeminiServerKey();
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    try {
+      // Gemini is the sole configured visual provider for the legacy Era Card.
+      const image = apiKey
+        ? await tryGeminiImage(prompt, apiKey, fetchImpl, controller.signal).catch(() => null)
+        : null;
+      if (image) SERVER_ART_CACHE.set(cacheKey, image);
+      return image;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  })();
+  SERVER_ART_INFLIGHT.set(cacheKey, generation);
   try {
-    // Provider: Gemini native image generation. The former Imagen `:predict`
-    // tier was removed 2026-10-12 — `imagen-3.0-generate-002` returns 404
-    // (NOT_FOUND) in v1beta, so the chain was already always Gemini anyway.
-    // Needs GEMINI_API_KEY.
-    const image = apiKey
-      ? await tryGeminiImage(prompt, apiKey, fetchImpl, controller.signal).catch(() => null)
-      : null;
-    if (image) SERVER_ART_CACHE.set(cacheKey, image);
-    return image;
-  } catch {
-    return null;
+    return await generation;
   } finally {
-    clearTimeout(timeout);
+    if (SERVER_ART_INFLIGHT.get(cacheKey) === generation) {
+      SERVER_ART_INFLIGHT.delete(cacheKey);
+    }
   }
 }
 
 /** Test-only: reset the process-level memoization. */
 export function __clearCardArtworkServerCache(): void {
   SERVER_ART_CACHE.clear();
+  SERVER_ART_INFLIGHT.clear();
 }
 
 export const generateCardArtwork = createServerFn({ method: "POST" })
