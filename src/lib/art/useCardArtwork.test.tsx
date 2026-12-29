@@ -20,7 +20,9 @@ vi.mock("@/lib/supabase/client", () => ({
     auth: {
       getSession: sessionMocks.getSession,
       signInAnonymously: sessionMocks.signInAnonymously,
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: sessionMocks.unsubscribe } } }),
+      onAuthStateChange: () => ({
+        data: { subscription: { unsubscribe: sessionMocks.unsubscribe } },
+      }),
     },
   }),
 }));
@@ -31,7 +33,10 @@ import {
   cardArtworkKey,
   useCardArtwork,
 } from "./useCardArtwork";
-import { buildMultidimensionalPrompt, cardArtworkSceneForGenre } from "./cardBlueprint";
+import {
+  buildMultidimensionalPrompt,
+  cardArtworkSceneForGenre,
+} from "./cardBlueprint";
 
 function song(overrides: Partial<Song> = {}): Song {
   return {
