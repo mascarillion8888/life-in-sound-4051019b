@@ -4,15 +4,32 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Song } from "@/lib/song/types";
 
-// The server function is a network boundary; its real logic is covered by
-// cardArtwork.server.test.ts. Here it is stubbed so the hook's cache tiers
-// can be exercised deterministically.
 const generateMock = vi.fn();
+const sessionMocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  signInAnonymously: vi.fn(),
+  unsubscribe: vi.fn(),
+}));
 vi.mock("./cardArtwork.server", () => ({
   generateCardArtwork: (args: unknown) => generateMock(args),
 }));
+vi.mock("@/lib/supabase/client", () => ({
+  getSupabase: () => ({
+    auth: {
+      getSession: sessionMocks.getSession,
+      signInAnonymously: sessionMocks.signInAnonymously,
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: sessionMocks.unsubscribe } } }),
+    },
+  }),
+}));
 
-import { __clearCardArtworkMemoryCache, cardArtworkKey, useCardArtwork } from "./useCardArtwork";
+import {
+  __clearCardArtworkMemoryCache,
+  cardArtworkCacheKey,
+  cardArtworkKey,
+  useCardArtwork,
+} from "./useCardArtwork";
+import { buildMultidimensionalPrompt, cardArtworkSceneForGenre } from "./cardBlueprint";
 
 function song(overrides: Partial<Song> = {}): Song {
   return {
@@ -27,14 +44,24 @@ function song(overrides: Partial<Song> = {}): Song {
   };
 }
 
+const session = { user: { id: "user-1" }, access_token: "valid-session-token" };
+
 describe("cardArtworkKey", () => {
   it("keys provider songs by provider track id", () => {
     expect(cardArtworkKey(song())).toBe("itunes:42");
   });
-
-  it("keys manual songs by artist + title (per-question slugs must not collide)", () => {
+  it("keys manual songs by artist + title", () => {
     const manual = song({ provider: "manual", providerId: "manual-3", artist: "Sting" });
     expect(cardArtworkKey(manual)).toBe("manual:sting:fragile");
+  });
+});
+
+describe("cardArtworkCacheKey", () => {
+  it("isolates user, track and encounter prompt", () => {
+    expect(cardArtworkCacheKey("user-a", "itunes:42", "prompt", "gothic"))
+      .not.toBe(cardArtworkCacheKey("user-b", "itunes:42", "prompt", "gothic"));
+    expect(cardArtworkCacheKey("user-a", "itunes:42", "prompt-a", "gothic"))
+      .not.toBe(cardArtworkCacheKey("user-a", "itunes:42", "prompt-b", "gothic"));
   });
 });
 
@@ -43,6 +70,9 @@ describe("useCardArtwork", () => {
     __clearCardArtworkMemoryCache();
     window.localStorage.clear();
     generateMock.mockReset();
+    sessionMocks.getSession.mockReset().mockResolvedValue({ data: { session } });
+    sessionMocks.signInAnonymously.mockReset().mockResolvedValue({ data: { session } });
+    sessionMocks.unsubscribe.mockReset();
   });
 
   it("stays idle without a song", () => {
@@ -51,37 +81,63 @@ describe("useCardArtwork", () => {
     expect(generateMock).not.toHaveBeenCalled();
   });
 
-  it("serves a persisted painting instantly — no API call", () => {
+  it("uses a persisted painting only for the matching authenticated user and prompt", async () => {
+    const currentSong = song();
+    const encounter = {
+      artist: currentSong.artist,
+      songTitle: currentSong.title,
+      birthYear: null,
+      encounterAge: null,
+      discoveredLater: false,
+      genre: null,
+      userMemory: null,
+      mood: null,
+      releaseYear: null,
+      cardIndex: undefined,
+    };
+    const prompt = buildMultidimensionalPrompt(encounter);
+    const scene = cardArtworkSceneForGenre(encounter);
+    const cacheKey = cardArtworkCacheKey("user-1", "itunes:42", prompt, scene);
     window.localStorage.setItem(
       "soundmap.card-art.v1",
-      JSON.stringify({ "itunes:42": "data:image/png;base64,AA==" }),
+      JSON.stringify({ [cacheKey]: "data:image/png;base64,AA==" }),
     );
-    const { result } = renderHook(() => useCardArtwork(song()));
-    expect(result.current.status).toBe("ready");
+
+    const { result } = renderHook(() => useCardArtwork(currentSong));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
     expect(result.current.imageUrl).toBe("data:image/png;base64,AA==");
     expect(generateMock).not.toHaveBeenCalled();
   });
 
-  it("generates once, then re-renders from the memory tier", async () => {
+  it("generates with a verified session, then reuses the scoped memory cache", async () => {
     generateMock.mockResolvedValue({ image: "data:image/png;base64,BB==" });
     const first = renderHook(() => useCardArtwork(song()));
-    expect(first.result.current.status).toBe("loading");
     await waitFor(() => expect(first.result.current.status).toBe("ready"));
     expect(first.result.current.imageUrl).toBe("data:image/png;base64,BB==");
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    const args = generateMock.mock.calls[0][0] as { data: { accessToken: string } };
+    expect(args.data.accessToken).toBe("valid-session-token");
 
-    // Persisted tier written for the next reload.
     const persisted = JSON.parse(
       window.localStorage.getItem("soundmap.card-art.v1") ?? "{}",
     ) as Record<string, string>;
-    expect(persisted["itunes:42"]).toBe("data:image/png;base64,BB==");
+    expect(Object.keys(persisted)).toHaveLength(1);
+    expect(Object.keys(persisted)[0]).toContain("user-1::itunes:42::");
 
-    // A second mount is instant and does not spend another API call.
     const second = renderHook(() => useCardArtwork(song()));
-    expect(second.result.current.status).toBe("ready");
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
     expect(generateMock).toHaveBeenCalledTimes(1);
   });
 
-  it("maps generation failure to the static placeholder — never a substituted cover", async () => {
+  it("creates an anonymous session if no session exists", async () => {
+    sessionMocks.getSession.mockResolvedValueOnce({ data: { session: null } });
+    generateMock.mockResolvedValue({ image: "data:image/png;base64,CC==" });
+    const { result } = renderHook(() => useCardArtwork(song()));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(sessionMocks.signInAnonymously).toHaveBeenCalledOnce();
+  });
+
+  it("maps generation failure to the static placeholder", async () => {
     generateMock.mockResolvedValue({ image: null });
     const { result } = renderHook(() => useCardArtwork(song()));
     await waitFor(() => expect(result.current.status).toBe("unavailable"));
