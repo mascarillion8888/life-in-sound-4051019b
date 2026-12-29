@@ -55,6 +55,8 @@ export type CardArtworkInput = {
   promptOverride?: string | null;
   /** Caller session token; validated before any provider work. */
   accessToken?: string | null;
+  /** Shared scene resolver keeps both card-generation entry points aligned. */
+  sceneOverride?: string | null;
 };
 
 export type CardArtworkOutput = {
@@ -356,6 +358,8 @@ async function tryGeminiImage(
 export type GenerateCardArtworkOptions = {
   /** Authenticated Supabase user; scopes server cache between accounts. */
   userId?: string;
+  /** Scene selected from the full encounter, when supplied by the card route. */
+  sceneOverride?: string;
   /** Injectable fetch (for tests). Defaults to global fetch. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -379,7 +383,7 @@ export async function generateCardArtworkCore(
   // A blueprint-supplied brief wins over the internally built one; the
   // resolved scene still feeds the cache identity below.
   const prompt = input.promptOverride?.trim() || built.prompt;
-  const scene = built.scene;
+  const scene = options.sceneOverride ?? built.scene;
   // User + track + scene + exact prompt fingerprint prevent cross-account or
   // cross-context image reuse. Raw prompt text is never retained in the key.
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
@@ -445,6 +449,7 @@ export const generateCardArtwork = createServerFn({ method: "POST" })
     promptOverride:
       typeof input.promptOverride === "string" ? input.promptOverride.slice(0, 2000) : null,
     accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
+    sceneOverride: typeof input.sceneOverride === "string" ? input.sceneOverride.slice(0, 40) : null,
   }))
   .handler(async ({ data }): Promise<CardArtworkOutput> => {
     if (!data.trackKey || !data.title) return { image: null };
@@ -454,6 +459,9 @@ export const generateCardArtwork = createServerFn({ method: "POST" })
     ].join("::");
     const access = await authorizeCardGeneration(data.accessToken, data.trackKey, promptIdentity);
     if (!access) return { image: null };
-    const image = await generateCardArtworkCore(data, { userId: access.userId });
+    const image = await generateCardArtworkCore(data, {
+      userId: access.userId,
+      sceneOverride: data.sceneOverride ?? undefined,
+    });
     return { image };
   });
