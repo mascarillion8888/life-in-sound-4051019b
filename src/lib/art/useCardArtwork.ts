@@ -25,6 +25,25 @@ export function cardArtworkKey(song: Song): string {
   return `${song.provider}:${song.providerId}`;
 }
 
+function promptHash(prompt: string, scene: string): string {
+  let hash = 2166136261;
+  const value = prompt + "::" + scene;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+export function cardArtworkCacheKey(
+  userId: string,
+  trackKey: string,
+  prompt: string,
+  scene: string,
+): string {
+  return `${userId}::${trackKey}::${promptHash(prompt, scene)}`;
+}
+
 function readPersisted(): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(CARD_ART_STORAGE_KEY);
@@ -92,15 +111,7 @@ export function useCardArtwork(
   };
   const promptOverride = buildMultidimensionalPrompt(encounter);
   const sceneOverride = cardArtworkSceneForGenre(encounter);
-  const promptCacheId = (() => {
-    let hash = 2166136261;
-    const value = promptOverride + "::" + sceneOverride;
-    for (let i = 0; i < value.length; i++) {
-      hash ^= value.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(16);
-  })();
+
   const [userId, setUserId] = useState("");
   const [state, setState] = useState<{
     key: string;
@@ -137,7 +148,7 @@ export function useCardArtwork(
     };
   }, []);
 
-  const scopedKey = userId && key ? `${userId}::${key}::${promptCacheId}` : "";
+  const scopedKey = userId && key ? cardArtworkCacheKey(userId, key, promptOverride, sceneOverride) : "";
 
   useEffect(() => {
     if (!key) {
