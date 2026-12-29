@@ -18,6 +18,7 @@
  * gelir, UI'dan veya başka bir yerden doğrudan yazılmaz.
  */
 import type { Song } from "@/lib/song/types";
+import { getAccessToken } from "@/lib/supabase/session";
 import { inferMoodServer } from "./moodInference.server";
 
 /** ANA_YASA §5.1'deki 9 kapalı mood seti. inferMood yalnızca bu kümeden döner. */
@@ -46,6 +47,9 @@ export type Mood = (typeof MOOD_SET)[number];
 export async function inferMood(
   song: Pick<Song, "title" | "artist" | "genre">,
 ): Promise<string | null> {
-  const result = await inferMoodServer({ data: song });
+  // The server function requires a verified session; without one it answers
+  // null and the deterministic mood-coverage gate takes over honestly.
+  const accessToken = await getAccessToken();
+  const result = await inferMoodServer({ data: { ...song, accessToken } });
   return result?.mood ?? null;
 }

@@ -9,6 +9,11 @@
  *
  * SECURITY:
  *   - TanStack Start server function: runs only on the server.
+ *   - Both entry points verify the caller's Supabase session and take one quota
+ *     claim before the provider is called (`llm-guard.server.ts`); no session →
+ *     no call. Concurrent identical requests share one provider call.
+ *   - Inputs are normalized and capped (song count, string lengths) before a
+ *     prompt is built.
  *   - The key is read by `callOpenRouter` from `OPENROUTER_API_KEY` — a
  *     server-only env var, NEVER `VITE_`-prefixed.
  *   - No key is ever returned or logged; the return type carries analysis data
@@ -24,6 +29,15 @@ import {
   parsePoeticAnalysis,
   type PoeticAnalysis,
 } from "@/lib/llm/poetic-analyzer";
+import { normalizeText } from "@/lib/security/caller.server";
+import { authorizeLlmCall, dedupeLlmCall, releaseLlmCall } from "@/lib/security/llm-guard.server";
+
+/** The journey is eight songs; anything past this is not a real request. */
+const MAX_SONGS = 12;
+const MAX_SONG_TITLE_CHARS = 200;
+const MAX_MEMORY_CHARS = 500;
+const ANALYSIS_TIMEOUT_MS = 25_000;
+const INSIGHT_TIMEOUT_MS = 8_000;
 
 export type GenerateAnalysisInput = {
   profile: PersonalityProfile;
@@ -31,6 +45,8 @@ export type GenerateAnalysisInput = {
   memories?: (string | null)[];
   /** Active UI language — the analysis prose is written in this language. */
   language?: Language;
+  /** Caller's Supabase access token — required; no session means no call. */
+  accessToken?: string | null;
 };
 
 export type GenerateAnalysisOutput = {
@@ -43,6 +59,8 @@ export type GenerateEntryInsightInput = {
   note?: string | null;
   /** Active UI language — the insight sentence is written in this language. */
   language?: Language;
+  /** Caller's Supabase access token — required; no session means no call. */
+  accessToken?: string | null;
 };
 
 export type GenerateEntryInsightOutput = {
@@ -108,47 +126,98 @@ export async function callGeminiPoeticAnalyzer(
  * Generate the poetic Music Map analysis. `null` means "use the deterministic
  * fallback" (missing key, provider/network error, unrecoverable output).
  */
-export const generatePoeticAnalysis = createServerFn({ method: "POST" })
-  .validator((input: GenerateAnalysisInput): GenerateAnalysisInput => input)
-  .handler(async ({ data }) => {
-    const { profile, songs, memories, language } = data;
-
-    if (!profile || !Array.isArray(songs) || songs.length === 0) {
-      return { analysis: null } satisfies GenerateAnalysisOutput;
-    }
-
-    try {
-      const prompt = buildPoeticAnalyzerPrompt({ profile, songs, memories, language });
-      const raw = await callGeminiPoeticAnalyzer(prompt);
-      if (!raw) return { analysis: null } satisfies GenerateAnalysisOutput;
-      const analysis = parsePoeticAnalysis(raw, { profile, songs });
-      return { analysis } satisfies GenerateAnalysisOutput;
-    } catch {
-      return { analysis: null } satisfies GenerateAnalysisOutput;
-    }
-  });
-
 /**
- * Instant Gemini insight for one Life Feed entry. `null` means "keep the
- * deterministic line" — the timeline never blocks on the provider.
+ * The endpoint bodies, exported so tests can prove the guard contract without a
+ * network round trip. The server functions below are thin wrappers.
  */
-export const generateEntryInsight = createServerFn({ method: "POST" })
-  .validator((input: GenerateEntryInsightInput): GenerateEntryInsightInput => input)
-  .handler(async ({ data }) => {
-    if (!data?.songTitle?.trim()) {
-      return { insight: null } satisfies GenerateEntryInsightOutput;
-    }
-    try {
-      const prompt = buildEntryInsightPrompt(data);
-      const targetLanguage = LANGUAGE_NAMES[data.language ?? DEFAULT_LANGUAGE];
+export async function runPoeticAnalysis(
+  data: GenerateAnalysisInput,
+): Promise<GenerateAnalysisOutput> {
+  const profile = data?.profile;
+  const songs = Array.isArray(data?.songs)
+    ? data.songs
+        .map((song) => normalizeText(song, MAX_SONG_TITLE_CHARS))
+        .filter((song) => song.length > 0)
+        .slice(0, MAX_SONGS)
+    : [];
+  const memories = Array.isArray(data?.memories)
+    ? data.memories
+        .slice(0, MAX_SONGS)
+        .map((memory) =>
+          typeof memory === "string" ? normalizeText(memory, MAX_MEMORY_CHARS) : null,
+        )
+    : undefined;
+
+  if (!profile || songs.length === 0) return { analysis: null };
+
+  const prompt = buildPoeticAnalyzerPrompt({
+    profile,
+    songs,
+    memories,
+    language: data.language,
+  });
+  const grant = await authorizeLlmCall(data.accessToken, "analysis", prompt);
+  if (!grant) return { analysis: null };
+
+  try {
+    return await dedupeLlmCall(grant, async (): Promise<GenerateAnalysisOutput> => {
       const raw = await callGeminiPoeticAnalyzer(prompt, {
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
+      });
+      // Nothing was billed when the provider answered nothing — refund.
+      if (!raw) {
+        await releaseLlmCall(grant);
+        return { analysis: null };
+      }
+      return { analysis: parsePoeticAnalysis(raw, { profile, songs }) };
+    });
+  } catch {
+    await releaseLlmCall(grant);
+    return { analysis: null };
+  }
+}
+
+export async function runEntryInsight(
+  data: GenerateEntryInsightInput,
+): Promise<GenerateEntryInsightOutput> {
+  const insightInput: GenerateEntryInsightInput = {
+    songTitle: normalizeText(data?.songTitle, MAX_SONG_TITLE_CHARS),
+    artist: normalizeText(data?.artist, MAX_SONG_TITLE_CHARS) || undefined,
+    note: normalizeText(data?.note, MAX_MEMORY_CHARS) || null,
+    language: data?.language,
+    accessToken: data?.accessToken ?? null,
+  };
+  if (!insightInput.songTitle) return { insight: null };
+
+  const prompt = buildEntryInsightPrompt(insightInput);
+  const grant = await authorizeLlmCall(data.accessToken, "insight", prompt);
+  if (!grant) return { insight: null };
+
+  try {
+    return await dedupeLlmCall(grant, async (): Promise<GenerateEntryInsightOutput> => {
+      const targetLanguage = LANGUAGE_NAMES[insightInput.language ?? DEFAULT_LANGUAGE];
+      const raw = await callGeminiPoeticAnalyzer(prompt, {
+        signal: AbortSignal.timeout(INSIGHT_TIMEOUT_MS),
         systemPrompt: `You are a poetic music analyst writing as a lifelong friend. Answer with ONE plain-prose sentence in ${targetLanguage} — no JSON, no markdown, no preamble.`,
         jsonMode: false,
       });
-      const insight = raw?.split("\n").find((line) => line.trim().length > 0) ?? null;
-      return { insight } satisfies GenerateEntryInsightOutput;
-    } catch {
-      return { insight: null } satisfies GenerateEntryInsightOutput;
-    }
-  });
+      if (!raw) {
+        await releaseLlmCall(grant);
+        return { insight: null };
+      }
+      const line = raw.split("\n").find((candidate) => candidate.trim().length > 0);
+      return { insight: line ? line.trim() : null };
+    });
+  } catch {
+    await releaseLlmCall(grant);
+    return { insight: null };
+  }
+}
+
+export const generatePoeticAnalysis = createServerFn({ method: "POST" })
+  .validator((input: GenerateAnalysisInput): GenerateAnalysisInput => input)
+  .handler(({ data }) => runPoeticAnalysis(data));
+
+export const generateEntryInsight = createServerFn({ method: "POST" })
+  .validator((input: GenerateEntryInsightInput): GenerateEntryInsightInput => input)
+  .handler(({ data }) => runEntryInsight(data));
