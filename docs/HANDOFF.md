@@ -21,6 +21,7 @@
 | `npm run build`             | Temiz                                                                                               |
 | `npm run check:bundle`      | OK — istemci paketinde sunucu anahtarı yok                                                          |
 | Çalışma ağacı               | Bu commit ile birlikte temiz                                                                        |
+| Bu turdaki commit'ler       | `4ba0073` guard katmanı, `870a649` uç kapıları, `5ec3649` istemci oturumu, `a6e84e7` testler        |
 
 Doğrulama komutları:
 
