@@ -33,10 +33,8 @@ import {
   cardArtworkKey,
   useCardArtwork,
 } from "./useCardArtwork";
-import {
-  buildMultidimensionalPrompt,
-  cardArtworkSceneForGenre,
-} from "./cardBlueprint";
+import { resetClientSession } from "@/lib/supabase/session";
+import { buildMultidimensionalPrompt, cardArtworkSceneForGenre } from "./cardBlueprint";
 
 function song(overrides: Partial<Song> = {}): Song {
   return {
@@ -65,15 +63,18 @@ describe("cardArtworkKey", () => {
 
 describe("cardArtworkCacheKey", () => {
   it("isolates user, track and encounter prompt", () => {
-    expect(cardArtworkCacheKey("user-a", "itunes:42", "prompt", "gothic"))
-      .not.toBe(cardArtworkCacheKey("user-b", "itunes:42", "prompt", "gothic"));
-    expect(cardArtworkCacheKey("user-a", "itunes:42", "prompt-a", "gothic"))
-      .not.toBe(cardArtworkCacheKey("user-a", "itunes:42", "prompt-b", "gothic"));
+    expect(cardArtworkCacheKey("user-a", "itunes:42", "prompt", "gothic")).not.toBe(
+      cardArtworkCacheKey("user-b", "itunes:42", "prompt", "gothic"),
+    );
+    expect(cardArtworkCacheKey("user-a", "itunes:42", "prompt-a", "gothic")).not.toBe(
+      cardArtworkCacheKey("user-a", "itunes:42", "prompt-b", "gothic"),
+    );
   });
 });
 
 describe("useCardArtwork", () => {
   beforeEach(() => {
+    resetClientSession();
     __clearCardArtworkMemoryCache();
     window.localStorage.clear();
     generateMock.mockReset();
@@ -149,5 +150,68 @@ describe("useCardArtwork", () => {
     const { result } = renderHook(() => useCardArtwork(song()));
     await waitFor(() => expect(result.current.status).toBe("unavailable"));
     expect(result.current.imageUrl).toBeNull();
+  });
+
+  it("mints at most one anonymous identity when several cards mount together", async () => {
+    sessionMocks.getSession.mockResolvedValue({ data: { session: null } });
+    const anonSession = { user: { id: "anon-1", is_anonymous: true }, access_token: "anon-token" };
+    sessionMocks.signInAnonymously.mockResolvedValue({ data: { session: anonSession } });
+    generateMock.mockResolvedValue({ image: "data:image/png;base64,DD==" });
+
+    const cards = [song({ providerId: "1" }), song({ providerId: "2" }), song({ providerId: "3" })];
+    const { result } = renderHook(() => ({
+      a: useCardArtwork(cards[0]),
+      b: useCardArtwork(cards[1]),
+      c: useCardArtwork(cards[2]),
+    }));
+
+    await waitFor(() => expect(result.current.a.status).toBe("ready"));
+    expect(sessionMocks.signInAnonymously).toHaveBeenCalledOnce();
+    // Every card shares the one identity and its token.
+    for (const call of generateMock.mock.calls) {
+      expect((call[0] as { data: { accessToken: string } }).data.accessToken).toBe("anon-token");
+    }
+  });
+
+  it("never sends prompt or scene text — the server derives the brief", async () => {
+    generateMock.mockResolvedValue({ image: "data:image/png;base64,EE==" });
+    const { result } = renderHook(() => useCardArtwork(song(), { encounterAge: 9 }));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    const payload = (generateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(payload).not.toHaveProperty("promptOverride");
+    expect(payload).not.toHaveProperty("sceneOverride");
+    expect(payload).not.toHaveProperty("aesthetic");
+    expect(payload).toMatchObject({ trackKey: "itunes:42", encounterAge: 9 });
+  });
+
+  it("shares one request between two mounts of the same card", async () => {
+    let release: ((value: { image: string }) => void) | undefined;
+    generateMock.mockImplementation(
+      () => new Promise<{ image: string }>((resolve) => (release = resolve)),
+    );
+    const first = renderHook(() => useCardArtwork(song()));
+    const second = renderHook(() => useCardArtwork(song()));
+    await waitFor(() => expect(generateMock).toHaveBeenCalledTimes(1));
+    release?.({ image: "data:image/png;base64,FF==" });
+    await waitFor(() => expect(first.result.current.status).toBe("ready"));
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    expect(generateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the previous account's painting out of the next account's cache", async () => {
+    generateMock.mockResolvedValue({ image: "data:image/png;base64,GG==" });
+    const first = renderHook(() => useCardArtwork(song()));
+    await waitFor(() => expect(first.result.current.status).toBe("ready"));
+
+    // A different account on the same device must not see that entry.
+    sessionMocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: "user-2" }, access_token: "other-token" } },
+    });
+    __clearCardArtworkMemoryCache();
+    const second = renderHook(() => useCardArtwork(song()));
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    expect(generateMock).toHaveBeenCalledTimes(2);
+    const lastCall = generateMock.mock.calls[1][0] as { data: { accessToken: string } };
+    expect(lastCall.data.accessToken).toBe("other-token");
   });
 });
