@@ -378,9 +378,13 @@ export async function generateCardArtworkCore(
   // resolved scene still feeds the cache identity below.
   const prompt = input.promptOverride?.trim() || built.prompt;
   const scene = built.scene;
-  // The scene is part of the cache identity — the same track re-imagined in
-  // a different aesthetic must generate a new painting, never reuse the old.
-  const cacheKey = `${options.userId ?? "unscoped"}::${input.trackKey}::${scene}`;
+  // User + track + scene + exact prompt fingerprint prevent cross-account or
+  // cross-context image reuse. Raw prompt text is never retained in the key.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
+  const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const cacheKey = `${options.userId ?? "unscoped"}::${input.trackKey}::${scene}::${fingerprint}`;
 
   const cached = SERVER_ART_CACHE.get(cacheKey);
   if (cached) return cached;
