@@ -270,13 +270,9 @@ export const generateCard = createServerFn({ method: "POST" })
       return { lore: "", image: null, scene, persisted: false };
     }
 
-    // Lore + painting are independent — run both, degrade each separately.
-    // The painting uses the SAME trackKey as the artwork hook
-    // (useCardArtwork → cardArtwork.server.ts), so both share one process-level
-    // cache entry per `trackKey::scene`. The generated painting is persisted to
-    // the gallery, and the QuizCard face shows it from the same cache tier —
-    // a "::card" suffix would mint a second key and silently double image
-    // generation (and archive a painting that differs from the on-screen one).
+    // Lore + painting are independent. The artwork hook and this persistence
+    // route use the same encounter-derived prompt, scene, user and track key,
+    // so the server cache/in-flight map deduplicates their image request.
     const [lore, image] = await Promise.all([
       generateCardLoreCore(data),
       generateCardArtworkCore({
@@ -287,7 +283,7 @@ export const generateCard = createServerFn({ method: "POST" })
         cardIndex: data.cardIndex,
         aesthetic: data.genre,
         promptOverride: prompt,
-      }, { userId: access.userId }),
+      }, { userId: access.userId, sceneOverride: scene }),
     ]);
 
     const persisted = await persistCardCore(data, lore, scene, image);
