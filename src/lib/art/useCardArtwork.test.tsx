@@ -6,9 +6,11 @@ import type { Song } from "@/lib/song/types";
 
 const { generateMock, sessionMocks } = vi.hoisted(() => ({
   generateMock: vi.fn(),
-  getSession: vi.fn(),
-  signInAnonymously: vi.fn(),
-  unsubscribe: vi.fn(),
+  sessionMocks: {
+    getSession: vi.fn(),
+    signInAnonymously: vi.fn(),
+    unsubscribe: vi.fn(),
+  },
 }));
 vi.mock("./cardArtwork.server", () => ({
   generateCardArtwork: (args: unknown) => generateMock(args),
