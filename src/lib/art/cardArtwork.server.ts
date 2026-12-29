@@ -24,6 +24,8 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 
+import { authorizeCardGeneration } from "./generation-security.server";
+
 const GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image";
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Image generation is slow — cap it hard so a hung call never stalls a card. */
@@ -51,6 +53,8 @@ export type CardArtworkInput = {
    * brief; the scene is still resolved for cache identity.
    */
   promptOverride?: string | null;
+  /** Caller session token; validated before any provider work. */
+  accessToken?: string | null;
 };
 
 export type CardArtworkOutput = {
@@ -348,6 +352,8 @@ async function tryGeminiImage(
 }
 
 export type GenerateCardArtworkOptions = {
+  /** Authenticated Supabase user; scopes server cache between accounts. */
+  userId?: string;
   /** Injectable fetch (for tests). Defaults to global fetch. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -374,7 +380,7 @@ export async function generateCardArtworkCore(
   const scene = built.scene;
   // The scene is part of the cache identity — the same track re-imagined in
   // a different aesthetic must generate a new painting, never reuse the old.
-  const cacheKey = `${input.trackKey}::${scene}`;
+  const cacheKey = `${options.userId ?? "unscoped"}::${input.trackKey}::${scene}`;
 
   const cached = SERVER_ART_CACHE.get(cacheKey);
   if (cached) return cached;
@@ -423,9 +429,16 @@ export const generateCardArtwork = createServerFn({ method: "POST" })
     aesthetic: typeof input.aesthetic === "string" ? input.aesthetic.slice(0, 100) : null,
     promptOverride:
       typeof input.promptOverride === "string" ? input.promptOverride.slice(0, 2000) : null,
+    accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
   }))
   .handler(async ({ data }): Promise<CardArtworkOutput> => {
     if (!data.trackKey || !data.title) return { image: null };
-    const image = await generateCardArtworkCore(data);
+    const promptIdentity = data.promptOverride?.trim() || [
+      data.artist, data.title, data.album ?? "", data.releaseYear ?? "",
+      data.aesthetic ?? "", data.cardIndex ?? "",
+    ].join("::");
+    const access = await authorizeCardGeneration(data.accessToken, data.trackKey, promptIdentity);
+    if (!access) return { image: null };
+    const image = await generateCardArtworkCore(data, { userId: access.userId });
     return { image };
   });
