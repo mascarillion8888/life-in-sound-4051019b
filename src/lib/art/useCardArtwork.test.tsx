@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Song } from "@/lib/song/types";
 
-const generateMock = vi.fn();
-const sessionMocks = vi.hoisted(() => ({
+const { generateMock, sessionMocks } = vi.hoisted(() => ({
+  generateMock: vi.fn(),
   getSession: vi.fn(),
   signInAnonymously: vi.fn(),
   unsubscribe: vi.fn(),
