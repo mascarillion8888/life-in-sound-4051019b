@@ -79,8 +79,14 @@ export async function authorizeCardGeneration(
   return reserveGeneration(caller, trackKey, promptIdentity);
 }
 
-/** Give a claim back after a failed provider call. Best effort. */
+/**
+ * Give this claim back after a failed provider call.
+ *
+ * Runs on the service-role path: `release_card_generation` is not executable by
+ * clients (that would let them reset their own daily cap), and it names the
+ * exact user + claim, so it can never release a concurrent request's claim.
+ */
 export async function refundGeneration(access: GenerationAccess | null): Promise<void> {
   if (!access) return;
-  await releaseCardQuota(access.caller, access.reservationKey);
+  await releaseCardQuota(access.userId, access.reservationKey);
 }

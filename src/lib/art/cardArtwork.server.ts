@@ -525,6 +525,35 @@ export function __clearCardArtworkServerCache(): void {
  *   validate -> verify session -> warm-cache peek -> one-shot quota claim ->
  *   provider call -> refund the claim when the provider produced nothing.
  */
+/** The server-function body, exported so the boundary can be tested directly. */
+export async function runCardArtwork(data: CardArtworkInput): Promise<CardArtworkOutput> {
+  if (!data.trackKey || !data.title) return { image: null };
+
+  const caller = await resolveCaller(data.accessToken);
+  if (!caller) return { image: null };
+
+  // A warm painting is served without touching quota — it costs nothing.
+  const cached = await peekCardArtwork(caller.userId, data);
+  if (cached) return { image: cached };
+
+  const brief = deriveArtworkBrief(data);
+  let access: GenerationAccess | null = null;
+  try {
+    access = await reserveGeneration(caller, data.trackKey, brief.prompt);
+    if (!access) return { image: null };
+
+    const image = await generateCardArtworkCore(data, { userId: caller.userId });
+    if (!image) {
+      await refundGeneration(access);
+      return { image: null };
+    }
+    return { image };
+  } catch {
+    await refundGeneration(access);
+    return { image: null };
+  }
+}
+
 export const generateCardArtwork = createServerFn({ method: "POST" })
   .inputValidator((input: CardArtworkInput): CardArtworkInput => ({
     trackKey: normalizeText(input.trackKey, 200),
@@ -539,30 +568,4 @@ export const generateCardArtwork = createServerFn({ method: "POST" })
     discoveredLater: input.discoveredLater === true,
     accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
   }))
-  .handler(async ({ data }): Promise<CardArtworkOutput> => {
-    if (!data.trackKey || !data.title) return { image: null };
-
-    const caller = await resolveCaller(data.accessToken);
-    if (!caller) return { image: null };
-
-    // A warm painting is served without touching quota — it costs nothing.
-    const cached = await peekCardArtwork(caller.userId, data);
-    if (cached) return { image: cached };
-
-    const brief = deriveArtworkBrief(data);
-    let access: GenerationAccess | null = null;
-    try {
-      access = await reserveGeneration(caller, data.trackKey, brief.prompt);
-      if (!access) return { image: null };
-
-      const image = await generateCardArtworkCore(data, { userId: caller.userId });
-      if (!image) {
-        await refundGeneration(access);
-        return { image: null };
-      }
-      return { image };
-    } catch {
-      await refundGeneration(access);
-      return { image: null };
-    }
-  });
+  .handler(({ data }) => runCardArtwork(data));

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   rpc: vi.fn(),
+  serviceRpc: vi.fn(),
   createClient: vi.fn(),
   requestIp: vi.fn(),
 }));
@@ -14,7 +15,9 @@ import {
   authorizeLlmCall,
   dedupeLlmCall,
   releaseLlmCall,
+  type LlmAdmission,
 } from "./llm-guard.server";
+import type { LlmBucket } from "./quota.server";
 import { __resetRateLimits } from "./rate-limit.server";
 
 const TOKEN = "header.payload.signature";
@@ -26,18 +29,34 @@ function session(id: string, isAnonymous = false) {
   });
 }
 
-describe("authorizeLlmCall", () => {
+function admission(
+  userId = "user-1",
+  identity = "digest-1",
+  bucket: LlmBucket = "story",
+): LlmAdmission {
+  return {
+    caller: { userId, isAnonymous: false, supabase: { rpc: mocks.rpc } } as never,
+    bucket,
+    identity,
+  };
+}
+
+describe("authorizeLlmCall — session and burst only", () => {
   beforeEach(() => {
     __resetRateLimits();
     __clearLlmInflight();
     vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
     mocks.getUser.mockReset();
-    mocks.rpc.mockReset().mockResolvedValue({ data: true, error: null });
-    mocks.createClient.mockReset().mockReturnValue({
-      auth: { getUser: mocks.getUser },
-      rpc: mocks.rpc,
-    });
+    mocks.rpc.mockReset().mockResolvedValue({ data: 17, error: null });
+    mocks.serviceRpc.mockReset().mockResolvedValue({ data: true, error: null });
+    mocks.createClient
+      .mockReset()
+      .mockImplementation((_url: string, key: string) =>
+        key === "service-key"
+          ? { rpc: mocks.serviceRpc }
+          : { auth: { getUser: mocks.getUser }, rpc: mocks.rpc },
+      );
     mocks.requestIp.mockReset().mockReturnValue("198.51.100.4");
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -53,43 +72,17 @@ describe("authorizeLlmCall", () => {
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
-  it("grants a verified caller and reserves durable quota", async () => {
+  it("admits a verified caller with a request digest and spends no claim", async () => {
     session("user-1");
-    const grant = await authorizeLlmCall(TOKEN, "story", "prompt");
-    expect(grant?.caller.userId).toBe("user-1");
-    expect(grant?.degraded).toBe(false);
-    expect(grant?.identity).toMatch(/^[a-f0-9]{64}$/);
-    expect(mocks.rpc).toHaveBeenCalledWith("reserve_llm_call", { p_bucket: "story" });
+    const admitted = await authorizeLlmCall(TOKEN, "story", "prompt");
+    expect(admitted?.caller.userId).toBe("user-1");
+    expect(admitted?.identity).toMatch(/^[a-f0-9]{64}$/);
+    // The claim belongs to the shared window: admission alone buys nothing.
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
-  it("denies when the durable quota refuses the call", async () => {
+  it("applies a per-user burst window before anything else is spent", async () => {
     session("user-1");
-    mocks.rpc.mockResolvedValueOnce({ data: false, error: null });
-    await expect(authorizeLlmCall(TOKEN, "story", "prompt")).resolves.toBeNull();
-  });
-
-  it("degrades to a strict local window when the quota function is missing", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-    try {
-      mocks.rpc.mockResolvedValue({ data: null, error: { message: "function not found" } });
-      // Degraded analysis window is 6/hour per user; stepping past each minute
-      // keeps the 3/minute burst window out of the way.
-      for (let i = 0; i < 6; i++) {
-        if (i > 0 && i % 3 === 0) vi.setSystemTime(Date.now() + 61_000);
-        session("user-1");
-        const grant = await authorizeLlmCall(TOKEN, "analysis", `p${i}`);
-        expect(grant?.degraded).toBe(true);
-      }
-      vi.setSystemTime(Date.now() + 61_000);
-      session("user-1");
-      await expect(authorizeLlmCall(TOKEN, "analysis", "p-final")).resolves.toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("applies a per-user burst window before the quota check", async () => {
     session("user-1");
     session("user-1");
     session("user-1");
@@ -97,7 +90,7 @@ describe("authorizeLlmCall", () => {
     await expect(authorizeLlmCall(TOKEN, "analysis", "p2")).resolves.not.toBeNull();
     await expect(authorizeLlmCall(TOKEN, "analysis", "p3")).resolves.not.toBeNull();
     await expect(authorizeLlmCall(TOKEN, "analysis", "p4")).resolves.toBeNull();
-    expect(mocks.rpc).toHaveBeenCalledTimes(3);
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
   it("caps anonymous identities minted in a loop from one IP", async () => {
@@ -110,77 +103,167 @@ describe("authorizeLlmCall", () => {
   });
 
   it("does not apply the IP gate to permanent accounts", async () => {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       session(`user-${i}`);
       await expect(authorizeLlmCall(TOKEN, "analysis", `p${i}`)).resolves.not.toBeNull();
     }
   });
 });
 
-describe("dedupeLlmCall", () => {
-  const grant = {
-    caller: { userId: "user-1" },
-    bucket: "story",
-    identity: "digest-1",
-    degraded: false,
-  } as never;
+describe("dedupeLlmCall — one claim per logical request", () => {
+  beforeEach(() => {
+    __clearLlmInflight();
+    mocks.rpc.mockReset().mockResolvedValue({ data: 17, error: null });
+  });
 
-  beforeEach(() => __clearLlmInflight());
+  it("reserves one claim and runs the provider once", async () => {
+    const run = vi.fn(async (_grant: unknown) => "value");
+    await expect(dedupeLlmCall(admission(), run)).resolves.toBe("value");
+    expect(mocks.rpc).toHaveBeenCalledWith("reserve_llm_call", { p_bucket: "story" });
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0][0]).toMatchObject({ claim: 17 });
+  });
 
-  it("collapses concurrent identical requests into one provider call", async () => {
-    const run = vi.fn(
-      () => new Promise<string>((resolve) => setTimeout(() => resolve("shared"), 5)),
-    );
-    const [a, b] = await Promise.all([dedupeLlmCall(grant, run), dedupeLlmCall(grant, run)]);
-    expect([a, b]).toEqual(["shared", "shared"]);
+  it("collapses concurrent identical requests into one claim and one provider call", async () => {
+    let settle!: (value: string) => void;
+    const gate = new Promise<string>((resolve) => (settle = resolve));
+    const run = vi.fn(() => gate);
+
+    const first = dedupeLlmCall(admission(), run);
+    const second = dedupeLlmCall(admission(), run);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    settle("shared");
+
+    await expect(Promise.all([first, second])).resolves.toEqual(["shared", "shared"]);
+    expect(mocks.rpc).toHaveBeenCalledOnce();
     expect(run).toHaveBeenCalledOnce();
   });
 
-  it("never shares work between different users", async () => {
+  it("keeps different requests apart: one claim each", async () => {
     const run = vi.fn(async () => "value");
     await Promise.all([
-      dedupeLlmCall(grant, run),
-      dedupeLlmCall({ ...(grant as object), caller: { userId: "user-2" } } as never, run),
+      dedupeLlmCall(admission("user-1", "digest-a"), run),
+      dedupeLlmCall(admission("user-1", "digest-b"), run),
     ]);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it("clears the in-flight entry after completion so a retry runs again", async () => {
+  it("never shares a claim between different users", async () => {
+    let settle!: (value: string) => void;
+    const gate = new Promise<string>((resolve) => (settle = resolve));
+    const run = vi.fn(() => gate);
+    const first = dedupeLlmCall(admission("user-1"), run);
+    const second = dedupeLlmCall(admission("user-2"), run);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    settle("value");
+    await expect(Promise.all([first, second])).resolves.toEqual(["value", "value"]);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not run the provider when the durable quota refuses", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: null });
     const run = vi.fn(async () => "value");
-    await dedupeLlmCall(grant, run);
-    await dedupeLlmCall(grant, run);
+    await expect(dedupeLlmCall(admission(), run)).resolves.toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("does not run the provider when the durable quota is unreachable", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "function not found" } });
+    const run = vi.fn(async () => "value");
+    await expect(dedupeLlmCall(admission(), run)).resolves.toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("refunds its own claim and returns null when the provider path throws", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-key");
+    mocks.serviceRpc.mockReset().mockResolvedValue({ data: true, error: null });
+    mocks.createClient
+      .mockReset()
+      .mockImplementation((_url: string, key: string) =>
+        key === "service-key" ? { rpc: mocks.serviceRpc } : { rpc: mocks.rpc },
+      );
+
+    const run = vi.fn(async () => {
+      throw new Error("provider exploded");
+    });
+    await expect(dedupeLlmCall(admission(), run)).resolves.toBeNull();
+    expect(mocks.serviceRpc).toHaveBeenCalledWith("release_llm_call", {
+      p_user_id: "user-1",
+      p_reservation_id: 17,
+    });
+    vi.unstubAllEnvs();
+  });
+
+  it("clears the window after completion so a retry takes a fresh claim", async () => {
+    const run = vi.fn(async () => "value");
+    await dedupeLlmCall(admission(), run);
+    await dedupeLlmCall(admission(), run);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledTimes(2);
   });
 });
 
 describe("releaseLlmCall", () => {
   beforeEach(() => {
-    mocks.rpc.mockReset().mockResolvedValue({ data: true, error: null });
-    mocks.createClient.mockReturnValue({ auth: { getUser: mocks.getUser }, rpc: mocks.rpc });
+    mocks.rpc.mockReset().mockResolvedValue({ data: 17, error: null });
+    mocks.serviceRpc.mockReset().mockResolvedValue({ data: true, error: null });
+    mocks.createClient
+      .mockReset()
+      .mockImplementation((_url: string, key: string) =>
+        key === "service-key"
+          ? { rpc: mocks.serviceRpc }
+          : { auth: { getUser: mocks.getUser }, rpc: mocks.rpc },
+      );
+    vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-key");
   });
+  afterEach(() => vi.unstubAllEnvs());
 
-  it("refunds through the release RPC", async () => {
+  it("refunds the grant's own claim through the service-role RPC", async () => {
     await releaseLlmCall({
-      caller: { supabase: { rpc: mocks.rpc } },
+      caller: { userId: "user-1", supabase: { rpc: mocks.rpc } },
       bucket: "story",
       identity: "d",
-      degraded: false,
+      claim: 17,
     } as never);
-    expect(mocks.rpc).toHaveBeenCalledWith("release_llm_call", { p_bucket: "story" });
+    expect(mocks.serviceRpc).toHaveBeenCalledWith("release_llm_call", {
+      p_user_id: "user-1",
+      p_reservation_id: 17,
+    });
   });
 
-  it("skips the refund in degraded mode — no claim was ever made", async () => {
+  it("never refunds through the caller's own client", async () => {
     await releaseLlmCall({
-      caller: { supabase: { rpc: mocks.rpc } },
+      caller: { userId: "user-1", supabase: { rpc: mocks.rpc } },
       bucket: "story",
       identity: "d",
-      degraded: true,
+      claim: 17,
     } as never);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it("skips the refund when no service-role key is configured", async () => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    await releaseLlmCall({
+      caller: { userId: "user-1", supabase: { rpc: mocks.rpc } },
+      bucket: "story",
+      identity: "d",
+      claim: 17,
+    } as never);
+    expect(mocks.serviceRpc).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
   it("tolerates a null grant", async () => {
     await expect(releaseLlmCall(null)).resolves.toBeUndefined();
+    expect(mocks.serviceRpc).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });

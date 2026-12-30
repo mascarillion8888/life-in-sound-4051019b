@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   rpc: vi.fn(),
+  serviceRpc: vi.fn(),
   createClient: vi.fn(),
   requestIp: vi.fn(),
 }));
@@ -36,10 +37,14 @@ describe("authorizeCardGeneration", () => {
       error: null,
     });
     mocks.rpc.mockReset().mockResolvedValue({ data: true, error: null });
-    mocks.createClient.mockReset().mockImplementation(() => ({
-      auth: { getUser: mocks.getUser },
-      rpc: mocks.rpc,
-    }));
+    mocks.serviceRpc.mockReset().mockResolvedValue({ data: true, error: null });
+    mocks.createClient
+      .mockReset()
+      .mockImplementation((_url: string, key: string) =>
+        key === "service-key"
+          ? { rpc: mocks.serviceRpc }
+          : { auth: { getUser: mocks.getUser }, rpc: mocks.rpc },
+      );
     mocks.requestIp.mockReset().mockReturnValue("203.0.113.7");
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -108,17 +113,36 @@ describe("authorizeCardGeneration", () => {
     await expect(authorizeCardGeneration(TOKEN, "itunes:final")).resolves.toBeNull();
   });
 
-  it("refunds the exact claim through the release RPC", async () => {
+  it("refunds the exact claim for its owner through the service-role RPC", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-key");
     const access = await authorizeCardGeneration(TOKEN, "itunes:42", "prompt");
     expect(access).not.toBeNull();
     await refundGeneration(access);
-    expect(mocks.rpc).toHaveBeenLastCalledWith("release_card_generation", {
+    expect(mocks.serviceRpc).toHaveBeenCalledWith("release_card_generation", {
+      p_user_id: "anonymous-user-1",
       p_track_key: access?.reservationKey,
     });
   });
 
+  it("never refunds through the caller's own client — that path is client-callable", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-key");
+    const access = await authorizeCardGeneration(TOKEN, "itunes:42", "prompt");
+    mocks.rpc.mockClear();
+    await refundGeneration(access);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it("skips the refund entirely when no service-role key is configured", async () => {
+    const access = await authorizeCardGeneration(TOKEN, "itunes:42", "prompt");
+    mocks.rpc.mockClear();
+    await refundGeneration(access);
+    expect(mocks.serviceRpc).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it("refunds nothing when there was no claim", async () => {
     await refundGeneration(null);
+    expect(mocks.serviceRpc).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });

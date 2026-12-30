@@ -64,11 +64,11 @@ export async function runStory(data: GenerateStoryInput): Promise<GenerateStoryO
   if (!profile || songs.length === 0) return { story: null };
 
   const prompt = buildLifeStoryPrompt({ profile, songs });
-  const grant = await authorizeLlmCall(data.accessToken, "story", prompt);
-  if (!grant) return { story: null };
+  const admission = await authorizeLlmCall(data.accessToken, "story", prompt);
+  if (!admission) return { story: null };
 
   try {
-    return await dedupeLlmCall(grant, async (): Promise<GenerateStoryOutput> => {
+    const result = await dedupeLlmCall(admission, async (grant): Promise<GenerateStoryOutput> => {
       const narrative = await runRole("summarizer", prompt, {
         temperature: 0.7,
         maxTokens: 900,
@@ -78,9 +78,10 @@ export async function runStory(data: GenerateStoryInput): Promise<GenerateStoryO
       if (!narrative) await releaseLlmCall(grant);
       return { story: narrative };
     });
+    return result ?? { story: null };
   } catch {
-    await releaseLlmCall(grant);
-    // Any unexpected error → fallback. Never propagate to the Results page.
+    // The claim is refunded inside the shared window; this is only UI safety.
+    // Never propagate to the Results page.
     return { story: null };
   }
 }

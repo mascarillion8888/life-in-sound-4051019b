@@ -122,15 +122,15 @@ export async function runMoodInference(data: InferMoodInput): Promise<InferMoodO
   };
   if (!song.title) return { mood: null };
 
-  const grant = await authorizeLlmCall(
+  const admission = await authorizeLlmCall(
     song.accessToken,
     "mood",
     `${song.title}|${song.artist}|${song.genre}`,
   );
-  if (!grant) return { mood: null };
+  if (!admission) return { mood: null };
 
   try {
-    return await dedupeLlmCall(grant, async (): Promise<InferMoodOutput> => {
+    const result = await dedupeLlmCall(admission, async (grant): Promise<InferMoodOutput> => {
       const prompt = buildMoodPrompt(song);
       const raw = await callGeminiMoodInference(prompt, {
         signal: AbortSignal.timeout(8000),
@@ -142,8 +142,9 @@ export async function runMoodInference(data: InferMoodInput): Promise<InferMoodO
       }
       return { mood: parseMoodResponse(raw) };
     });
+    return result ?? { mood: null };
   } catch {
-    await releaseLlmCall(grant);
+    // The claim is refunded inside the shared window; this is only UI safety.
     return { mood: null };
   }
 }

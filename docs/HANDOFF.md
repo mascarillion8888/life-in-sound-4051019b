@@ -11,17 +11,19 @@
 | Alan                        | Değer                                                                                               |
 | --------------------------- | --------------------------------------------------------------------------------------------------- |
 | Çalışılan dal               | `fix/p0-generation-security`                                                                        |
-| Dal HEAD (bu commit öncesi) | `4af5f02` — `origin/fix/p0-generation-security` ile eşit                                            |
+| Dal HEAD                    | `e069bfb` — `chore: ignore agent-local memory directory`                                            |
+| Uzak (upstream)             | `origin/fix/p0-generation-security` @ `4af5f02`; **ahead 6 / behind 0**                             |
 | `main` / `origin/main`      | `caff179` ("Simplify README with project title")                                                    |
 | Dal topolojisi              | Dal `main`'in önünde 24, arkasında 8 commit; merge-base `ea1066a`. **Hedef `main`'in atası DEĞİL.** |
 | Uzakta bekleyen ilgisiz dal | `origin/phase-1/generation-security` @ `8991f3a` (PR #11, merge edilmedi)                           |
-| Vitest                      | **113 dosya geçti + 1 atlandı**; **1726 test geçti / 2 atlandı**                                    |
+| Vitest                      | **117 dosya geçti + 1 atlandı**; **1760 test geçti / 2 atlandı**                                    |
 | `tsc --noEmit`              | 0 hata                                                                                              |
-| `npm run lint`              | 0 hata (eski 28 prettier borcu bu turda kapandı)                                                    |
+| `npm run lint`              | 0 hata (eski 27 prettier borcu bu turda kapandı)                                                    |
 | `npm run build`             | Temiz                                                                                               |
 | `npm run check:bundle`      | OK — istemci paketinde sunucu anahtarı yok                                                          |
-| Çalışma ağacı               | Bu commit ile birlikte temiz                                                                        |
+| Çalışma ağacı               | **Kirli (commit edilmedi):** F7+F8+F-D kapanış turu — 6 commit `e069bfb` üstünde çalışma kopyası    |
 | Bu turdaki commit'ler       | `4ba0073` guard katmanı, `870a649` uç kapıları, `5ec3649` istemci oturumu, `a6e84e7` testler        |
+| Sonraki tur (commit YOK)    | F7 iade RPC'leri (service_role) + F8 fail-closed + F-D paylaşılan pencere + kart handler testleri   |
 
 Doğrulama komutları:
 
@@ -34,8 +36,31 @@ npm run build && npm run check:bundle
 ```
 
 **Veritabanı durumu:** `supabase/migrations/0008_generation_guard.sql` repoda
-VAR ama **Supabase projesine UYGULANMADI**. Uygulanana kadar kod, "kota
-fonksiyonu yok" durumunu güvenli biçimde karşılar (bkz. §2/§3).
+VAR. **Uygulanma durumu bu ortamdan DOĞRULANAMAZ**: DB bağlantısı yok, yerel
+`supabase/.temp` bağlantı durumu yok, repoda uygulanmış migration kaydı yok.
+"Uygulanmadı" bir **varsayımdır**, kanıt değil.
+
+> **MIGRATION RİSKİ (P0) — `0008` iki farklı sürümde:**
+>
+> - **Commit'lenmiş sürüm** (`4ba0073` — `0008`'i ekleyen commit; dal HEAD'i
+>   `e069bfb` hâlâ aynı içeriği taşıyor, `git diff 4ba0073 HEAD -- 0008` boş): `release_*`
+>   fonksiyonlarını `authenticated`'a açıyor → **F7 açığı bu sürümde DURUYOR.**
+>   Bu sürümden migration uygulanırsa istemci kendi kotasını sıfırlayabilir.
+> - **Çalışma ağacındaki sürüm** (commit edilmedi): `release_*` yalnız
+>   `service_role`e açık, iade talep kimliğine bağlı → F7 düzeltmesi burada.
+>
+> **Migration uygulanmadan önce üç koşul:**
+>
+> 1. Düzeltilmiş `0008` sürümü **commit edilmiş** olmalı; dal HEAD'i güvenli
+>    sürümü taşımalı. Aksi hâlde `git show HEAD:supabase/migrations/0008…`
+>    uygulanır ve açık geri gelir.
+> 2. Gerçek uygulama durumu **migration ledger'ından** okunmalı
+>    (`supabase migration list` veya
+>    `select version from supabase_migrations.schema_migrations`). Dosyanın
+>    repoda bulunması "uygulanmadı" demek değildir.
+> 3. Eski (açıklı) sürüm daha önce uygulanmışsa, mevcut dosyayı değiştirmek
+>    yerine **yeni migration** (0009) stratejisi kurulmalı; aksi hâlde
+>    `DROP`/imza değişiklikleri uygulanmış nesnelerle çakışır.
 
 ---
 
@@ -66,8 +91,10 @@ oturumunu açmaya çalışıyordu.
   kapısı: oturum → kullanıcı başına dakika penceresi → anonim için IP penceresi
   → kalıcı günlük kota; ayrıca **uçuştaki aynı isteği tekilleştirme**
   (`dedupeLlmCall`, kullanıcı+uç+parmak izi anahtarı) ve `releaseLlmCall` iadesi.
-  Kota fonksiyonu yoksa (migration uygulanmadıysa) **degraded mod**: daha sıkı
-  süreç-içi pencere — ürün sessizce kapanmaz, sınırsız da kalmaz.
+  Kalıcı kota alınamazsa (migration uygulanmadıysa / RPC yoksa / DB'ye
+  ulaşılamıyorsa) çağrı **reddedilir**: sağlayıcı hiç çağrılmaz, uç `null`
+  döner, UI deterministik metne düşer. Yerel sayaçla sağlayıcı açan bir yol
+  bırakılmadı (F8).
 - **YENİ `src/lib/security/request-ip.server.ts`** — `getRequestIP` sarmalayıcısı
   (istek bağlamı yoksa `null` → IP kapısı devre dışı).
 - **YENİ `src/lib/supabase/session.ts`** — istemcide **tek uçuşlu** oturum
@@ -104,32 +131,68 @@ oturumunu açmaya çalışıyordu.
   kapsamda kota harcanmasın), oturum tokenı istemciden gönderilir.
 - **Çağrı yerleri:** `src/routes/results.tsx`, `src/components/feed/LifeFeedSection.tsx`,
   `src/lib/ai/moodInference.ts` — token `getAccessToken()` ile eklenir.
-- **Testler:** +66 test (1726'ya çıktı). Yeni dosyalar:
-  `src/lib/security/{caller,rate-limit,llm-guard}.server.test.ts`,
+
+- **Testler:** toplam **1760 test geçti / 2 atlandı** (117 dosya). F7/F8 turunda
+  +32, F-D turunda +2 test eklendi. Yedi güvenlik dosyası toplam **74** test:
+  `llm-guard` 18, `llm-endpoints.guard` 15, `quota.server` 10,
+  `migration-grants` 7, `generation-security` 14, kart handler'ları 5 + 5.
+  Yeni dosyalar:
+  `src/lib/security/{caller,rate-limit,llm-guard,quota}.server.test.ts`,
+  `src/lib/security/migration-grants.test.ts`,
   `src/lib/llm/llm-endpoints.guard.test.ts`,
+  `src/lib/art/{cardArtwork,generateCard}.handler.test.ts`,
   `src/lib/art/useCardLore.session.test.tsx`; `generation-security.server.test.ts`
   tek kullanımlık/iade sözleşmesine göre yeniden yazıldı.
+
+### F-D — tek mantıksal istek, tek claim (dedupe + kota yarışı)
+
+Eski hâlde rezervasyon **her istekte** yapılıyor, dedupe ise sonradan yalnız
+sağlayıcı çağrısını kapsıyordu: aynı isteğin N eşzamanlı kopyası N kalıcı claim
+tüketip 1 sağlayıcı çağrısı yapıyordu. Yeni ayrım:
+
+- **`LlmAdmission`** (`src/lib/security/llm-guard.server.ts`) — oturum doğrulama,
+  kullanıcı burst penceresi, anonim IP penceresi ve istek özeti (sha256). Bu
+  aşamada **kota claim'i yoktur**.
+- **`LlmGrant`** — `LlmAdmission` + `claim`; yalnız kalıcı `reserve_llm_call`
+  başarılı olduktan sonra oluşur, iade yalnız bu claim'i adlandırabilir.
+- **`dedupeLlmCall(admission, run)`** — rezervasyonu **ve** sağlayıcı çağrısını
+  aynı in-flight penceresinde (`userId:bucket:digest`) yönetir. Takipçi istek
+  rezervasyon yapmaz, sağlayıcıyı çağırmaz; liderin sonucunu alır.
+- Aynı kullanıcı + aynı mantıksal istek eşzamanlı → **1 claim, 1 sağlayıcı
+  çağrısı**. Farklı kullanıcılar ve farklı istekler izoledir (anahtar kullanıcı
+  kapsamlı).
+- Rezervasyon reddedilirse/erişilemezse `run` **hiç** çağrılmaz (F8 korunur).
+- Sağlayıcı yolu hata atarsa `dedupeLlmCall` **kendi claim'ini** iade eder ve
+  `null` döner; uçların dış `catch`'i yalnız UI güvenliği içindir (çift iade yok:
+  iade claim'e bağlı ve idempotent).
+- Sınır: dedupe **süreç-içidir**; dağıtık isolate'ler arasında ortak
+  single-flight garantisi yoktur. Kalıcı kota yine üst sınırı korur.
 
 ---
 
 ## 3. Açık/bekleyen tek şey + sıradaki çalıştırılabilir adım
 
-**Tek açık iş: migration 0008'in uygulanması.** Uygulanana kadar:
+**İki açık iş var: migration 0008 + `SUPABASE_SERVICE_ROLE_KEY`.**
 
-- LLM uçları **degraded modda** çalışır (kalıcı günlük kota yok, süreç-içi
-  sıkı pencere var; özellik kapanmaz).
-- Kart üretimi **fail-closed**: `reserve_card_generation` bulunamadığı için
-  `{ image: null }` döner ve UI gotik yer tutucuda kalır.
+1. `supabase/migrations/0008_generation_guard.sql` uygulanmalı (`supabase db push`
+   veya SQL editor). Uygulanana kadar **her iki uç da fail-closed**:
+   LLM uçları `null` döner (UI deterministik metne düşer), kart üretimi
+   `{ image: null }` döner ve gotik yer tutucuda kalır. Degraded mod **artık
+   yok** — yerel sayaçla sağlayıcı çağrısı açan bir yol bırakılmadı.
+2. Sunucu ortamına `SUPABASE_SERVICE_ROLE_KEY` (VITE_ ÖNEKSİZ, yalnız sunucu)
+   konmalı. Tanımlı değilse **iade yapılmaz** (talep harcanmış kalır) — güvenli
+   yön, ama sağlayıcı arızasında kullanıcı kotası yanar.
 
 Sıradaki adım (sahip onayıyla):
 
-1. `supabase/migrations/0008_generation_guard.sql` dosyasını projeye uygula
-   (`supabase db push` veya SQL editor).
-2. Uygulandıktan sonra duman testi: bir kart üret (görsel gelmeli), aynı isteği
-   tekrar oynat (ikinci kez ücretli çağrı olmamalı), 24 saatte 6 anonim kart
-   sınırını doğrula.
-3. Dalı uzakla paylaş: `git push origin fix/p0-generation-security` ve PR aç
-   (bu oturumda **push edilmedi** — açık yetki yok).
+1. **Önce §1'deki "MIGRATION RİSKİ" koşullarını** yerine getir (düzeltilmiş 0008
+   commit edilmiş + ledger'dan uygulama durumu doğrulanmış), sonra migration'ı
+   uygula; service-role anahtarını sunucuya ekle.
+2. Duman testi: kart üret (görsel gelmeli), aynı isteği tekrar oynat (ikinci
+   ücretli çağrı olmamalı), tarayıcıdan `release_llm_call` çağırmayı dene
+   (403/permission denied dönmeli), 24 saatte 6 anonim kart sınırını doğrula.
+3. Çalışma kopyasını commit'le, `git push` ile dalı paylaş
+   (`fix/p0-generation-security`) ve PR aç. **Bu turda commit/push YAPILMADI.**
 
 ---
 
@@ -138,14 +201,21 @@ Sıradaki adım (sahip onayıyla):
 **A — Migration uygulanır, her şey beklendiği gibi:** Kartlar üretilir, tekrar
 oynatma reddedilir, günlük limitler DB'de tutulur. PR merge edilebilir.
 
-**B — Migration uygulanmaz:** LLM uçları degraded modda (sıkı yerel pencere),
-kart üretimi fail-closed (yer tutucu). Güvenlik açığı YOK; yalnız görsel üretimi
-kapalı. Bu durumda ya migration uygulanır ya da bilinçli olarak özellik kapalı
-bırakılır.
+**B — Migration uygulanmaz:** LLM uçları `null` döner (UI deterministik metne
+düşer), kart üretimi fail-closed (gotik yer tutucu). **Sağlayıcı çağrısı
+yapılmaz** — degraded mod yoktur, yerel pencereyle açılan bir yol bırakılmadı.
+Güvenlik açığı YOK; özellikler kısıtlı. Bu durumda ya migration uygulanır ya da
+bilinçli olarak özellik kapalı bırakılır.
 
-**C — Migration uygulandı ama `release_*` fonksiyonları eksik kalırsa:** iade
-sessizce başarısız olur (best effort); kota bir tık daha hızlı tükenir, güvenlik
-etkilenmez. Kontrol: `select proname from pg_proc where proname like 'release_%';`
+**C — Migration uygulandı ama iade çalışmıyorsa:** en sık neden, sunucuda
+`SUPABASE_SERVICE_ROLE_KEY` tanımlı olmamasıdır. İade **yalnız** server-side
+`service_role` istemcisiyle yapılır (`release_*` fonksiyonları istemciye kapalı);
+anahtar yoksa **iade hiç yapılmaz** — talep harcanmış kalır, sağlayıcı arızasında
+kota bir tık daha hızlı tükenir. Güvenlik etkilenmez: istemciye açık bir iade
+yolu yoktur (istemci kendi kotasını sıfırlayamaz). Kontrol:
+`select proname, proacl from pg_proc where proname like 'release_%';` —
+`proacl` yalnız `service_role` içermeli, `PUBLIC`/`anon`/`authenticated`
+**içermemeli**.
 
 ---
 
@@ -167,6 +237,10 @@ etkilenmez. Kontrol: `select proname from pg_proc where proname like 'release_%'
   kartı kilitlemesini engelliyor (lore 20 sn, analysis 25 sn, insight/mood 8 sn).
 - `getRequestIP` yalnız istek bağlamında çalışır; birim testlerinde `null` döner,
   bu yüzden IP kapısı testlerde mock'lanmalı.
+- İki ayrı single-flight farklı ömürlerle kurulursa kota **fazla** tüketilir:
+  rezervasyon istek başına, dedupe yalnız sağlayıcı çağrısı üzerinde olursa N
+  eşzamanlı kopya N claim yakar. Claim, paylaşılan pencerenin **içinde**
+  alınmalı; "yetki" (admission) ile "kota harcama" (grant) ayrı tipler olmalı.
 
 ---
 
@@ -195,6 +269,12 @@ etkilenmez. Kontrol: `select proname from pg_proc where proname like 'release_%'
    dört LLM ucu + iki kart ucu, tek kullanımlık rezervasyon + iade.
 3. İstemci tarafı: tek uçuşlu oturum, kullanıcı kapsamlı önbellekler, uçuşta
    tekilleştirme, token aktarımı.
-4. Migration `0008_generation_guard.sql` yazıldı (uygulanmadı) + +66 test.
-5. Kapılar: `tsc` 0, `lint` 0, Vitest 1726/2, build + `check:bundle` temiz.
-   **Push edilmedi.**
+4. Migration `0008_generation_guard.sql` yazıldı (uygulanmadı) + o turda +66 test.
+5. F7: `release_*` yalnız `service_role`e açık, talep kimliğine bağlı; F8:
+   degraded mod kaldırıldı, kota alınamazsa çağrı yok. Kart handler testleri
+   eklendi. Kapılar (o turda): `tsc` 0, `lint` 0, Vitest 1758/2, build + `check:bundle`
+   temiz. **Commit/push YOK.**
+6. F-D: rezervasyon paylaşılan in-flight penceresine taşındı (`LlmAdmission` →
+   `LlmGrant`); eşzamanlı aynı istek artık 1 claim + 1 sağlayıcı çağrısı
+   tüketiyor. Kapılar: `tsc` 0, `lint` 0, Vitest **1760/2**, build +
+   `check:bundle` temiz. **Commit/push YOK.**

@@ -319,6 +319,64 @@ export async function findPersistedCardCore(
 /* Server function                                                             */
 /* -------------------------------------------------------------------------- */
 
+/** The server-function body, exported so the boundary can be tested directly. */
+export async function runGenerateCard(data: GenerateCardInput): Promise<GenerateCardOutput> {
+  const empty = (scene: string): GenerateCardOutput => ({
+    lore: "",
+    image: null,
+    scene,
+    persisted: false,
+  });
+  if (!data.trackKey || !data.songTitle) return empty("gothic");
+
+  const encounter: CardEncounter = data;
+  const scene = cardArtworkSceneForGenre(encounter);
+
+  const caller = await resolveCaller(data.accessToken);
+  if (!caller) return empty(scene);
+
+  // Replay guard: a card already stored for this encounter is served from
+  // the row — no provider call, no duplicate write.
+  const stored = await findPersistedCardCore(caller, data, scene);
+  if (stored?.matchesRequest) {
+    return { lore: stored.lore, image: null, scene: stored.scene, persisted: true };
+  }
+
+  const prompt = buildMultidimensionalPrompt(encounter);
+  let access: GenerationAccess | null = null;
+  try {
+    // Validate the caller and reserve one one-shot claim before any provider
+    // work. A replayed request is denied here (claim already spent).
+    access = await reserveGeneration(caller, data.trackKey, prompt);
+    if (!access) return empty(scene);
+
+    const lore = await generateCardLoreWithMeta(data);
+    const image = await generateCardArtworkCore(
+      {
+        trackKey: data.trackKey,
+        artist: data.artist,
+        title: data.songTitle,
+        releaseYear: data.releaseYear,
+        cardIndex: data.cardIndex,
+        genre: data.genre,
+        birthYear: data.birthYear,
+        encounterAge: data.encounterAge,
+        discoveredLater: data.discoveredLater === true,
+      },
+      { userId: caller.userId },
+    );
+
+    const persisted = await persistCardCore(data, lore.text, scene, image, { caller });
+    // Nothing was billed when neither provider answered — give the claim back.
+    if (!lore.viaProvider && image === null) await refundGeneration(access);
+
+    return { lore: lore.text, image, scene, persisted };
+  } catch {
+    await refundGeneration(access);
+    return empty(scene);
+  }
+}
+
 export const generateCard = createServerFn({ method: "POST" })
   .inputValidator((input: GenerateCardInput): GenerateCardInput => ({
     trackKey: normalizeText(input.trackKey, 200),
@@ -335,59 +393,4 @@ export const generateCard = createServerFn({ method: "POST" })
     language: isLanguage(input.language) ? input.language : null,
     accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
   }))
-  .handler(async ({ data }): Promise<GenerateCardOutput> => {
-    const empty = (scene: string): GenerateCardOutput => ({
-      lore: "",
-      image: null,
-      scene,
-      persisted: false,
-    });
-    if (!data.trackKey || !data.songTitle) return empty("gothic");
-
-    const encounter: CardEncounter = data;
-    const scene = cardArtworkSceneForGenre(encounter);
-
-    const caller = await resolveCaller(data.accessToken);
-    if (!caller) return empty(scene);
-
-    // Replay guard: a card already stored for this encounter is served from
-    // the row — no provider call, no duplicate write.
-    const stored = await findPersistedCardCore(caller, data, scene);
-    if (stored?.matchesRequest) {
-      return { lore: stored.lore, image: null, scene: stored.scene, persisted: true };
-    }
-
-    const prompt = buildMultidimensionalPrompt(encounter);
-    let access: GenerationAccess | null = null;
-    try {
-      // Validate the caller and reserve one one-shot claim before any provider
-      // work. A replayed request is denied here (claim already spent).
-      access = await reserveGeneration(caller, data.trackKey, prompt);
-      if (!access) return empty(scene);
-
-      const lore = await generateCardLoreWithMeta(data);
-      const image = await generateCardArtworkCore(
-        {
-          trackKey: data.trackKey,
-          artist: data.artist,
-          title: data.songTitle,
-          releaseYear: data.releaseYear,
-          cardIndex: data.cardIndex,
-          genre: data.genre,
-          birthYear: data.birthYear,
-          encounterAge: data.encounterAge,
-          discoveredLater: data.discoveredLater === true,
-        },
-        { userId: caller.userId },
-      );
-
-      const persisted = await persistCardCore(data, lore.text, scene, image, { caller });
-      // Nothing was billed when neither provider answered — give the claim back.
-      if (!lore.viaProvider && image === null) await refundGeneration(access);
-
-      return { lore: lore.text, image, scene, persisted };
-    } catch {
-      await refundGeneration(access);
-      return empty(scene);
-    }
-  });
+  .handler(({ data }) => runGenerateCard(data));

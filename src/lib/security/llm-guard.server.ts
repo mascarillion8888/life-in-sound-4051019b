@@ -8,13 +8,20 @@
  *   3. per-IP burst window for anonymous callers (Sybil control);
  *   4. durable per-user daily quota via `reserve_llm_call` (migration 0008).
  *
- * If the quota RPC is unreachable (migration not applied yet) the call is still
- * allowed under a much tighter in-process window, so deploying this change can
- * never silently switch the product's LLM features off — and can never leave
- * them unbounded either.
+ * Fail closed: the durable reservation is the only thing that authorizes a
+ * provider call. When it cannot be obtained — quota exhausted, RPC missing,
+ * database unreachable — the call is denied and no provider is contacted, so a
+ * second isolate can never widen the ceiling with local counters. The server
+ * functions turn that denial into their existing nullable result, which the UI
+ * already answers with the deterministic fallback.
+ *
+ * One logical request, one claim: admission (steps 1–3) is per request, but the
+ * durable claim is acquired inside a per-identity single-flight, so concurrent
+ * copies of the same request share one claim and one provider call instead of
+ * burning one claim each.
  */
 import { normalizeAccessToken, resolveCaller, sha256Hex, type Caller } from "./caller.server";
-import { reserveLlmQuota, releaseLlmQuota, type LlmBucket } from "./quota.server";
+import { reserveLlmQuota, releaseLlmQuota, type LlmBucket, type LlmClaimId } from "./quota.server";
 import { hitRateLimit } from "./rate-limit.server";
 import { requestIp } from "./request-ip.server";
 
@@ -33,31 +40,32 @@ const ANON_IP_BURST: Record<LlmBucket, { limit: number; windowMs: number }> = {
   insight: { limit: 30, windowMs: 3_600_000 },
 };
 
-/** Used only while the durable quota function is missing. */
-const DEGRADED: Record<LlmBucket, { limit: number; windowMs: number }> = {
-  analysis: { limit: 6, windowMs: 3_600_000 },
-  story: { limit: 6, windowMs: 3_600_000 },
-  mood: { limit: 60, windowMs: 3_600_000 },
-  insight: { limit: 20, windowMs: 3_600_000 },
-};
-
-export type LlmGrant = {
+/** A verified caller with a fingerprinted request — no claim spent yet. */
+export type LlmAdmission = {
   caller: Caller;
   bucket: LlmBucket;
   /** One-way digest of the request identity — dedupe key, never raw text. */
   identity: string;
-  /** True when the durable quota was not consulted (degraded mode). */
-  degraded: boolean;
+};
+
+export type LlmGrant = LlmAdmission & {
+  /** The exact durable claim; the only thing a refund may name. */
+  claim: LlmClaimId;
 };
 
 const INFLIGHT = new Map<string, Promise<unknown>>();
 const MAX_INFLIGHT = 200;
 
+/**
+ * Steps 1–3: verify the session and shape the burst. Deliberately does not
+ * reserve — the claim belongs to the shared window in `dedupeLlmCall`, so a
+ * follower cannot spend one.
+ */
 export async function authorizeLlmCall(
   accessToken: unknown,
   bucket: LlmBucket,
   identity: string,
-): Promise<LlmGrant | null> {
+): Promise<LlmAdmission | null> {
   const token = normalizeAccessToken(accessToken);
   if (!token) return null;
 
@@ -79,39 +87,52 @@ export async function authorizeLlmCall(
     }
   }
 
-  const digest = await sha256Hex(identity);
-  const outcome = await reserveLlmQuota(caller, bucket);
-  if (outcome === "denied") return null;
-
-  const degraded = outcome === "unavailable";
-  if (degraded) {
-    const window = DEGRADED[bucket];
-    if (
-      !hitRateLimit(`llm-degraded:${bucket}:${caller.userId}`, window.limit, window.windowMs).ok
-    ) {
-      return null;
-    }
-  }
-
-  return { caller, bucket, identity: digest, degraded };
+  return { caller, bucket, identity: await sha256Hex(identity) };
 }
 
-/** Refund a claim whose provider call produced nothing. Best effort. */
+/** Refund the grant's own claim after a provider call produced nothing. */
 export async function releaseLlmCall(grant: LlmGrant | null): Promise<void> {
-  if (!grant || grant.degraded) return;
-  await releaseLlmQuota(grant.caller, grant.bucket);
+  if (!grant) return;
+  await releaseLlmQuota(grant.caller.userId, grant.claim);
 }
 
 /**
- * Collapse concurrent identical requests (same user + bucket + identity) into
- * one provider call. Different users never share an entry.
+ * Steps 4–5: reserve one durable claim and run the provider call, collapsing
+ * concurrent identical requests (same user + bucket + identity) into a single
+ * claim and a single provider call.
+ *
+ * The claim is taken *inside* the shared window, so a follower never reserves:
+ * N concurrent copies of one logical request cost one quota unit, not N. The
+ * follower receives the leader's result, which is correct because the identity
+ * (and therefore the prompt) is identical. Different users never share an
+ * entry — the key is user-scoped.
+ *
+ * `null` means "no claim" (denied, quota unreachable, or the provider path
+ * threw): the caller returns its controlled fallback and no provider is
+ * contacted without a claim.
  */
-export async function dedupeLlmCall<T>(grant: LlmGrant, run: () => Promise<T>): Promise<T> {
-  const key = `${grant.caller.userId}:${grant.bucket}:${grant.identity}`;
+export async function dedupeLlmCall<T>(
+  admission: LlmAdmission,
+  run: (grant: LlmGrant) => Promise<T>,
+): Promise<T | null> {
+  const key = `${admission.caller.userId}:${admission.bucket}:${admission.identity}`;
   const pending = INFLIGHT.get(key);
-  if (pending) return pending as Promise<T>;
+  if (pending) return pending as Promise<T | null>;
 
-  const work = run();
+  const work = (async (): Promise<T | null> => {
+    const reservation = await reserveLlmQuota(admission.caller, admission.bucket);
+    // No durable claim, no provider call — including when the RPC is missing.
+    if (reservation.outcome !== "reserved") return null;
+
+    const grant: LlmGrant = { ...admission, claim: reservation.claim };
+    try {
+      return await run(grant);
+    } catch {
+      await releaseLlmCall(grant);
+      return null;
+    }
+  })();
+
   INFLIGHT.set(key, work);
   while (INFLIGHT.size > MAX_INFLIGHT) {
     const oldest = INFLIGHT.keys().next();

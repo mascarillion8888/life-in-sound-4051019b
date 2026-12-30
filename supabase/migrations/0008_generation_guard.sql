@@ -14,6 +14,11 @@
 --     Anonymous identities are free to mint, so their caps are much lower.
 --   * Quota state is not readable by clients: RLS on, all grants revoked, and
 --     the RPCs are the only entry points (SECURITY DEFINER + auth.uid()).
+--   * REFUNDS ARE SERVER-ONLY. `release_*` is executable by `service_role`
+--     alone, so a client cannot delete its own claim to reset the daily cap.
+--     SECURITY DEFINER is not an access control: the EXECUTE grant is.
+--   * A refund is bound to the exact claim (reservation id / track key), so a
+--     failed request can never delete a concurrent request's claim.
 -- ---------------------------------------------------------------------------
 BEGIN;
 
@@ -75,31 +80,35 @@ BEGIN
 END;
 $$;
 
--- Refund: drop the caller's own claim (used when provider work produced
--- nothing). Scoped to auth.uid() — a caller can never release another's claim.
-CREATE OR REPLACE FUNCTION public.release_card_generation(p_track_key text)
+-- Refund: drop ONE exact claim (used when provider work produced nothing).
+--
+-- `service_role` only — a browser client must never be able to delete its own
+-- claim, because that would reset the daily cap. The user id comes from the
+-- verified session on the server, and the DELETE is scoped to it, so a caller
+-- can never touch another user's claim.
+DROP FUNCTION IF EXISTS public.release_card_generation(text);
+CREATE OR REPLACE FUNCTION public.release_card_generation(p_user_id uuid, p_track_key text)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
-DECLARE
-  v_user_id uuid := auth.uid();
 BEGIN
-  IF v_user_id IS NULL OR p_track_key IS NULL
+  IF p_user_id IS NULL OR p_track_key IS NULL
      OR char_length(p_track_key) < 1 OR char_length(p_track_key) > 200 THEN
     RETURN false;
   END IF;
   DELETE FROM public.card_generation_reservations
-   WHERE user_id = v_user_id AND track_key = p_track_key;
-  RETURN true;
+   WHERE user_id = p_user_id AND track_key = p_track_key;
+  RETURN FOUND;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reserve_card_generation(text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.release_card_generation(text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.reserve_card_generation(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.release_card_generation(uuid, text)
+  FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_card_generation(text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.release_card_generation(text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.release_card_generation(uuid, text) TO service_role;
 
 -- ---------------------------------------------------------------------------
 -- LLM call quota (analysis / story / mood / insight)
@@ -117,8 +126,12 @@ CREATE INDEX IF NOT EXISTS llm_call_reservations_user_bucket_idx
 ALTER TABLE public.llm_call_reservations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.llm_call_reservations FROM anon, authenticated;
 
+-- Returns the new claim id, or NULL when the bucket is full / input is invalid.
+-- The id is what a refund must name, so concurrent requests can never refund
+-- each other's claims.
+DROP FUNCTION IF EXISTS public.reserve_llm_call(text);
 CREATE OR REPLACE FUNCTION public.reserve_llm_call(p_bucket text)
-RETURNS boolean
+RETURNS bigint
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
@@ -128,10 +141,11 @@ DECLARE
   v_is_anon boolean := coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false);
   v_limit integer;
   v_count integer;
+  v_claim_id bigint;
 BEGIN
   IF v_user_id IS NULL OR p_bucket IS NULL
      OR p_bucket NOT IN ('analysis', 'story', 'mood', 'insight') THEN
-    RETURN false;
+    RETURN NULL;
   END IF;
 
   v_limit := CASE p_bucket
@@ -151,43 +165,42 @@ BEGIN
    WHERE user_id = v_user_id AND bucket = p_bucket
      AND created_at >= now() - interval '24 hours';
   IF v_count >= v_limit THEN
-    RETURN false;
+    RETURN NULL;
   END IF;
 
-  INSERT INTO public.llm_call_reservations (user_id, bucket) VALUES (v_user_id, p_bucket);
-  RETURN true;
+  INSERT INTO public.llm_call_reservations (user_id, bucket)
+  VALUES (v_user_id, p_bucket)
+  RETURNING id INTO v_claim_id;
+  RETURN v_claim_id;
 END;
 $$;
 
--- Refund: remove the most recent claim of this bucket for the caller.
-CREATE OR REPLACE FUNCTION public.release_llm_call(p_bucket text)
+-- Refund: delete exactly one claim, by id, owned by p_user_id.
+--
+-- `service_role` only. `SECURITY DEFINER` alone does not make this private:
+-- while it was granted to `authenticated`, any client could call it and reset
+-- its own daily cap. Requiring the claim id also means a failed request can
+-- never delete a concurrent request's claim.
+DROP FUNCTION IF EXISTS public.release_llm_call(text);
+CREATE OR REPLACE FUNCTION public.release_llm_call(p_user_id uuid, p_reservation_id bigint)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
-DECLARE
-  v_user_id uuid := auth.uid();
-  v_id bigint;
 BEGIN
-  IF v_user_id IS NULL OR p_bucket IS NULL
-     OR p_bucket NOT IN ('analysis', 'story', 'mood', 'insight') THEN
+  IF p_user_id IS NULL OR p_reservation_id IS NULL THEN
     RETURN false;
   END IF;
-  SELECT id INTO v_id
-    FROM public.llm_call_reservations
-   WHERE user_id = v_user_id AND bucket = p_bucket
-   ORDER BY created_at DESC
-   LIMIT 1;
-  IF v_id IS NULL THEN RETURN false; END IF;
-  DELETE FROM public.llm_call_reservations WHERE id = v_id AND user_id = v_user_id;
-  RETURN true;
+  DELETE FROM public.llm_call_reservations
+   WHERE id = p_reservation_id AND user_id = p_user_id;
+  RETURN FOUND;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reserve_llm_call(text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.release_llm_call(text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.reserve_llm_call(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.release_llm_call(uuid, bigint) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_llm_call(text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.release_llm_call(text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.release_llm_call(uuid, bigint) TO service_role;
 
 COMMIT;

@@ -156,23 +156,27 @@ export async function runPoeticAnalysis(
     memories,
     language: data.language,
   });
-  const grant = await authorizeLlmCall(data.accessToken, "analysis", prompt);
-  if (!grant) return { analysis: null };
+  const admission = await authorizeLlmCall(data.accessToken, "analysis", prompt);
+  if (!admission) return { analysis: null };
 
   try {
-    return await dedupeLlmCall(grant, async (): Promise<GenerateAnalysisOutput> => {
-      const raw = await callGeminiPoeticAnalyzer(prompt, {
-        signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
-      });
-      // Nothing was billed when the provider answered nothing — refund.
-      if (!raw) {
-        await releaseLlmCall(grant);
-        return { analysis: null };
-      }
-      return { analysis: parsePoeticAnalysis(raw, { profile, songs }) };
-    });
+    const result = await dedupeLlmCall(
+      admission,
+      async (grant): Promise<GenerateAnalysisOutput> => {
+        const raw = await callGeminiPoeticAnalyzer(prompt, {
+          signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
+        });
+        // Nothing was billed when the provider answered nothing — refund.
+        if (!raw) {
+          await releaseLlmCall(grant);
+          return { analysis: null };
+        }
+        return { analysis: parsePoeticAnalysis(raw, { profile, songs }) };
+      },
+    );
+    return result ?? { analysis: null };
   } catch {
-    await releaseLlmCall(grant);
+    // The claim is refunded inside the shared window; this is only UI safety.
     return { analysis: null };
   }
 }
@@ -190,26 +194,30 @@ export async function runEntryInsight(
   if (!insightInput.songTitle) return { insight: null };
 
   const prompt = buildEntryInsightPrompt(insightInput);
-  const grant = await authorizeLlmCall(data.accessToken, "insight", prompt);
-  if (!grant) return { insight: null };
+  const admission = await authorizeLlmCall(data.accessToken, "insight", prompt);
+  if (!admission) return { insight: null };
 
   try {
-    return await dedupeLlmCall(grant, async (): Promise<GenerateEntryInsightOutput> => {
-      const targetLanguage = LANGUAGE_NAMES[insightInput.language ?? DEFAULT_LANGUAGE];
-      const raw = await callGeminiPoeticAnalyzer(prompt, {
-        signal: AbortSignal.timeout(INSIGHT_TIMEOUT_MS),
-        systemPrompt: `You are a poetic music analyst writing as a lifelong friend. Answer with ONE plain-prose sentence in ${targetLanguage} — no JSON, no markdown, no preamble.`,
-        jsonMode: false,
-      });
-      if (!raw) {
-        await releaseLlmCall(grant);
-        return { insight: null };
-      }
-      const line = raw.split("\n").find((candidate) => candidate.trim().length > 0);
-      return { insight: line ? line.trim() : null };
-    });
+    const result = await dedupeLlmCall(
+      admission,
+      async (grant): Promise<GenerateEntryInsightOutput> => {
+        const targetLanguage = LANGUAGE_NAMES[insightInput.language ?? DEFAULT_LANGUAGE];
+        const raw = await callGeminiPoeticAnalyzer(prompt, {
+          signal: AbortSignal.timeout(INSIGHT_TIMEOUT_MS),
+          systemPrompt: `You are a poetic music analyst writing as a lifelong friend. Answer with ONE plain-prose sentence in ${targetLanguage} — no JSON, no markdown, no preamble.`,
+          jsonMode: false,
+        });
+        if (!raw) {
+          await releaseLlmCall(grant);
+          return { insight: null };
+        }
+        const line = raw.split("\n").find((candidate) => candidate.trim().length > 0);
+        return { insight: line ? line.trim() : null };
+      },
+    );
+    return result ?? { insight: null };
   } catch {
-    await releaseLlmCall(grant);
+    // The claim is refunded inside the shared window; this is only UI safety.
     return { insight: null };
   }
 }

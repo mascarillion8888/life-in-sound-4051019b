@@ -1,0 +1,87 @@
+/**
+ * Static guard over migration 0008's grant posture.
+ *
+ * The refund hole was not a logic bug — it was a GRANT. `SECURITY DEFINER` does
+ * not restrict who may call a function, so these assertions pin the access
+ * control that actually matters: refunds are executable by `service_role`
+ * alone, and a refund must name an exact claim.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const SQL = readFileSync(
+  resolve(process.cwd(), "supabase/migrations/0008_generation_guard.sql"),
+  "utf8",
+);
+const FLAT = SQL.replace(/\s+/g, " ");
+
+/** Body of one `CREATE OR REPLACE FUNCTION` (up to the closing `$$;`). */
+function functionBody(name: string): string {
+  const start = SQL.indexOf(`FUNCTION public.${name}(`);
+  expect(start, `${name} must exist in 0008`).toBeGreaterThan(-1);
+  const end = SQL.indexOf("$$;", start);
+  return SQL.slice(start, end);
+}
+
+describe("migration 0008 — refund RPCs are server-only", () => {
+  it("revokes card refund execution from every client role", () => {
+    expect(FLAT).toContain(
+      "REVOKE ALL ON FUNCTION public.release_card_generation(uuid, text) FROM PUBLIC, anon, authenticated;",
+    );
+    expect(FLAT).toContain(
+      "GRANT EXECUTE ON FUNCTION public.release_card_generation(uuid, text) TO service_role;",
+    );
+  });
+
+  it("revokes LLM refund execution from every client role", () => {
+    expect(FLAT).toContain(
+      "REVOKE ALL ON FUNCTION public.release_llm_call(uuid, bigint) FROM PUBLIC, anon, authenticated;",
+    );
+    expect(FLAT).toContain(
+      "GRANT EXECUTE ON FUNCTION public.release_llm_call(uuid, bigint) TO service_role;",
+    );
+  });
+
+  it("never grants a refund to a browser-reachable role", () => {
+    expect(FLAT).not.toMatch(
+      /GRANT EXECUTE ON FUNCTION public\.release_[a-z_]+\([^)]*\) TO (anon|authenticated|PUBLIC)/,
+    );
+    // The old client-callable signatures must not linger as overloads.
+    expect(FLAT).toContain("DROP FUNCTION IF EXISTS public.release_llm_call(text);");
+    expect(FLAT).toContain("DROP FUNCTION IF EXISTS public.release_card_generation(text);");
+  });
+
+  it("binds every refund to the exact claim, not to whoever asks last", () => {
+    const card = functionBody("release_card_generation");
+    expect(card).toContain("p_user_id uuid");
+    expect(card).toContain("p_track_key text");
+    expect(card).toContain("WHERE user_id = p_user_id AND track_key = p_track_key");
+
+    const llm = functionBody("release_llm_call");
+    expect(llm).toContain("p_user_id uuid");
+    expect(llm).toContain("p_reservation_id bigint");
+    expect(llm).toContain("WHERE id = p_reservation_id AND user_id = p_user_id");
+  });
+
+  it("no longer trusts auth.uid() inside a service-role refund", () => {
+    expect(functionBody("release_card_generation")).not.toContain("auth.uid()");
+    expect(functionBody("release_llm_call")).not.toContain("auth.uid()");
+  });
+
+  it("hands the caller the claim id so a refund can name it", () => {
+    expect(FLAT).toContain("FUNCTION public.reserve_llm_call(p_bucket text) RETURNS bigint");
+    expect(functionBody("reserve_llm_call")).toContain("RETURNING id INTO v_claim_id");
+  });
+
+  it("keeps quota state unreadable and reserves self-service to the caller's own row", () => {
+    expect(FLAT).toContain("ALTER TABLE public.llm_call_reservations ENABLE ROW LEVEL SECURITY;");
+    expect(FLAT).toContain("REVOKE ALL ON public.llm_call_reservations FROM anon, authenticated;");
+    expect(FLAT).toContain(
+      "GRANT EXECUTE ON FUNCTION public.reserve_card_generation(text) TO authenticated;",
+    );
+    expect(FLAT).toContain(
+      "GRANT EXECUTE ON FUNCTION public.reserve_llm_call(text) TO authenticated;",
+    );
+  });
+});
