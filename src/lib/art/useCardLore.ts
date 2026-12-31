@@ -8,10 +8,10 @@
  * authenticated, lets the server persist the full card state (migration
  * 0003) under the caller's own RLS session.
  *
- * Cache contract mirrors the artwork hook: module-level memory Map keyed by
- * the track's artwork key, so the same track never re-generates its lore
- * within a session. Failures resolve to null — the card then keeps its
- * deterministic narrative (never an empty lore box).
+ * Cache contract: module-level memory Map keyed by the *user* + track +
+ * encounter, so one account's lore can never be shown to another on the same
+ * device, and the same encounter never re-generates within a session.
+ * Concurrent mounts of one card share a single request.
  *
  * When the server reports `persisted: true`, this hook also invalidates the
  * gallery's in-memory card list (`invalidateCardsCache`) so a fresh card is
@@ -21,6 +21,7 @@ import { useEffect, useState } from "react";
 
 import { invalidateCardsCache } from "@/lib/supabase/cards-remote";
 import { getSupabase } from "@/lib/supabase/client";
+import { ensureClientSession, resetClientSession } from "@/lib/supabase/session";
 import { DEFAULT_LANGUAGE, isLanguage, type Language } from "@/lib/i18n/languages";
 import type { Song } from "@/lib/song/types";
 
@@ -29,10 +30,19 @@ import { LORE_STYLE_VERSION } from "./loreEngine";
 import { cardArtworkKey } from "./useCardArtwork";
 
 const LORE_CACHE = new Map<string, string>();
+const INFLIGHT = new Map<string, Promise<{ lore: string | null; persisted: boolean }>>();
 
 /** Test-only: reset the session tier. */
 export function __clearCardLoreCache(): void {
   LORE_CACHE.clear();
+  INFLIGHT.clear();
+}
+
+/** Drop every entry that belongs to a previous identity. */
+function clearCacheForOtherUsers(userId: string): void {
+  for (const key of [...LORE_CACHE.keys()]) {
+    if (!key.startsWith(`${userId}|`)) LORE_CACHE.delete(key);
+  }
 }
 
 export type CardLoreContext = {
@@ -55,11 +65,43 @@ export function useCardLore(song: Song | null, context: CardLoreContext = {}): s
   const releaseYear = song?.releaseYear ?? null;
   const { cardIndex, birthYear, encounterAge, discoveredLater, genre, userMemory, mood } = context;
   const language = isLanguage(context.language) ? context.language : DEFAULT_LANGUAGE;
+
+  const [userId, setUserId] = useState("");
+  const [sessionReady, setSessionReady] = useState(false);
+
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase) {
+      // No Supabase project configured: one "anonymous" scope, null token.
+      setUserId("");
+      setSessionReady(true);
+      return;
+    }
+    let active = true;
+    void ensureClientSession().then((session) => {
+      if (!active) return;
+      setUserId(session?.userId ?? "");
+      setSessionReady(true);
+    });
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      resetClientSession();
+      const nextUserId = session?.user?.id ?? "";
+      clearCacheForOtherUsers(nextUserId);
+      setUserId(nextUserId);
+    });
+    return () => {
+      active = false;
+      subscription.subscription.unsubscribe();
+    };
+  }, []);
+
   // The same track can read differently per life stage / memory / mood, and the
   // lore text is language-specific; the style version busts stale entries when
-  // the prompt changes.
+  // the prompt changes. The identity prefix keeps accounts isolated.
+  const scope = userId || "anonymous";
   const cacheKey = key
-    ? `${LORE_STYLE_VERSION}|${key}|${language}|${birthYear ?? ""}|${encounterAge ?? ""}|${discoveredLater ? "later" : ""}|${mood ?? ""}|${userMemory ?? ""}`
+    ? `${scope}|${LORE_STYLE_VERSION}|${key}|${language}|${birthYear ?? ""}|${encounterAge ?? ""}|${discoveredLater ? "later" : ""}|${mood ?? ""}|${userMemory ?? ""}`
     : "";
 
   const [state, setState] = useState<{ key: string; lore: string | null }>({
@@ -72,49 +114,56 @@ export function useCardLore(song: Song | null, context: CardLoreContext = {}): s
       setState({ key: "", lore: null });
       return;
     }
+    // Wait for the identity: a fetch before it resolves would burn a quota
+    // claim under the wrong scope and then repeat it under the right one.
+    if (!sessionReady) return;
     const cached = LORE_CACHE.get(cacheKey);
     if (cached) {
-      setState({ key, lore: cached });
+      setState({ key: cacheKey, lore: cached });
       return;
     }
 
     let active = true;
-    setState({ key, lore: null });
+    setState({ key: cacheKey, lore: null });
 
-    // The caller's own session token — persistence runs under that user's
-    // RLS context server-side; anonymous/no-session users simply skip it.
     void (async () => {
-      let accessToken: string | null = null;
       try {
-        const supabase = getSupabase();
-        const session = supabase ? (await supabase.auth.getSession()).data.session : null;
-        accessToken = session?.access_token ?? null;
-      } catch {
-        accessToken = null;
-      }
+        let request = INFLIGHT.get(cacheKey);
+        if (!request) {
+          // The caller's own session token — persistence runs under that
+          // user's RLS context server-side. Without a session the server
+          // denies the request and the deterministic narrative stays.
+          const session = await ensureClientSession();
+          request = generateCard({
+            data: {
+              trackKey: key,
+              artist,
+              songTitle: title,
+              releaseYear,
+              cardIndex,
+              birthYear: birthYear ?? null,
+              encounterAge: encounterAge ?? null,
+              discoveredLater: discoveredLater ?? false,
+              genre: genre ?? null,
+              userMemory: userMemory ?? null,
+              mood: mood ?? null,
+              language,
+              accessToken: session?.accessToken ?? null,
+            },
+          })
+            .then((out) => ({ lore: out.lore || null, persisted: out.persisted === true }))
+            .catch(() => ({ lore: null, persisted: false }));
+          INFLIGHT.set(cacheKey, request);
+          void request.finally(() => {
+            if (INFLIGHT.get(cacheKey) === request) INFLIGHT.delete(cacheKey);
+          });
+        }
 
-      try {
-        const out = await generateCard({
-          data: {
-            trackKey: key,
-            artist,
-            songTitle: title,
-            releaseYear,
-            cardIndex,
-            birthYear: birthYear ?? null,
-            encounterAge: encounterAge ?? null,
-            discoveredLater: discoveredLater ?? false,
-            genre: genre ?? null,
-            userMemory: userMemory ?? null,
-            mood: mood ?? null,
-            language,
-            accessToken,
-          },
-        });
+        const out = await request;
         if (!active) return;
         if (out.lore) {
           LORE_CACHE.set(cacheKey, out.lore);
-          setState({ key, lore: out.lore });
+          setState({ key: cacheKey, lore: out.lore });
         }
         // A persisted card wrote a new `cards` row — bust the in-memory list
         // cache (30s TTL) so the next gallery load shows it immediately
@@ -131,6 +180,7 @@ export function useCardLore(song: Song | null, context: CardLoreContext = {}): s
   }, [
     key,
     cacheKey,
+    sessionReady,
     artist,
     title,
     releaseYear,
@@ -144,6 +194,6 @@ export function useCardLore(song: Song | null, context: CardLoreContext = {}): s
     language,
   ]);
 
-  if (!song || state.key !== key) return null;
+  if (!song || state.key !== cacheKey) return null;
   return state.lore;
 }

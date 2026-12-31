@@ -33,6 +33,7 @@ import {
 } from "@/lib/ai/pipeline";
 import { getQuestionEmotionLabels } from "@/lib/ai/questionEmotions";
 import { generateStory } from "@/lib/llm/generateStory.server";
+import { getAccessToken } from "@/lib/supabase/session";
 import { deterministicLifeStory } from "@/lib/llm/prompts";
 import { deterministicPoeticAnalysis, type PoeticAnalysis } from "@/lib/llm/poetic-analyzer";
 import { generatePoeticAnalysis } from "@/lib/llm/generateAnalysis.server";
@@ -136,7 +137,7 @@ function LifeStory({
     let active = true;
     setStatus("loading");
 
-    generateStory({ data: { profile, songs: songTitles } })
+    getAccessToken().then((accessToken) => generateStory({ data: { profile, songs: songTitles, accessToken } }))
       .then((result) => {
         if (!active) return;
         if (result && typeof result.story === "string" && result.story.length > 0) {
@@ -231,7 +232,7 @@ function DynamicMusicMap({
   useEffect(() => {
     setAnalysis(fallback);
     let active = true;
-    generatePoeticAnalysis({ data: { profile, songs: songs.map((s) => s.title), language } })
+    getAccessToken().then((accessToken) => generatePoeticAnalysis({ data: { profile, songs: songs.map((s) => s.title), language, accessToken } }))
       .then((result) => {
         if (active && result?.analysis) setAnalysis(result.analysis);
       })

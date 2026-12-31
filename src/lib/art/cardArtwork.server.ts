@@ -17,17 +17,42 @@
  *     `VITE_`-prefixed. This file must only be imported from server code.
  *   - No key is ever returned; failures map to `{ image: null }` so the UI
  *     keeps its dark gothic placeholder — never a fabricated image.
+ *   - The prompt is derived on the server from validated encounter fields.
+ *     Clients cannot supply prompt or scene text: that would turn this route
+ *     into a general-purpose image generator on the project's provider key.
+ *   - The caller's session is verified and one one-shot quota claim is
+ *     reserved before the provider is called; the claim is refunded when the
+ *     provider returns nothing.
+ *   - The user's own memory note never enters the image prompt (privacy).
  *
  * Caching: generated paintings are expensive, so successes are memoized
- * server-side per process (keyed by track id / artist). The client hook adds
- * a second, persistent tier (localStorage) so a reload does not re-generate.
+ * server-side per process in a bounded LRU (keyed by user + track + scene +
+ * prompt digest). The client hook adds a second, persistent tier
+ * (localStorage) so a reload does not re-generate.
  */
 import { createServerFn } from "@tanstack/react-start";
+
+import {
+  normalizeInt,
+  normalizeText,
+  resolveCaller,
+  sha256Hex,
+} from "@/lib/security/caller.server";
+
+import { buildMultidimensionalPrompt, cardArtworkSceneForGenre } from "./cardBlueprint";
+import {
+  refundGeneration,
+  reserveGeneration,
+  type GenerationAccess,
+} from "./generation-security.server";
 
 const GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image";
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Image generation is slow — cap it hard so a hung call never stalls a card. */
 const DEFAULT_TIMEOUT_MS = 25_000;
+/** Bounded server memo: entries, and total base64 characters held. */
+const MAX_CACHE_ENTRIES = 12;
+const MAX_CACHE_CHARS = 24_000_000;
 
 export type CardArtworkInput = {
   /** Stable cache identity: provider track id, or artist:title for manual songs. */
@@ -41,16 +66,18 @@ export type CardArtworkInput = {
   /** Album/release name — extra genre signal text for scene selection. */
   album?: string | null;
   /**
-   * The listener's preferred aesthetic family ("reggae", "jazz", "synth",
-   * "gothic", …) — the strongest scene signal when supplied.
+   * Genre signal text ("gothic folk", "reggae dub", or the track's own
+   * genre haystack) — steers the room and the scene family.
    */
-  aesthetic?: string | null;
-  /**
-   * Fully synthesized prompt from the multidimensional blueprint
-   * (`cardBlueprint.ts`). When present it replaces the internally built
-   * brief; the scene is still resolved for cache identity.
-   */
-  promptOverride?: string | null;
+  genre?: string | null;
+  /** Listener's birth year — with `encounterAge` it dates the encounter. */
+  birthYear?: number | null;
+  /** Listener's age when the song was first met — steers the room's child. */
+  encounterAge?: number | null;
+  /** True when an older song was met later in life (soft scene hint). */
+  discoveredLater?: boolean;
+  /** Caller session token; validated before any provider work. */
+  accessToken?: string | null;
 };
 
 export type CardArtworkOutput = {
@@ -58,8 +85,44 @@ export type CardArtworkOutput = {
   image: string | null;
 };
 
-/** Process-level cache — successes only (transient failures stay retryable). */
+/**
+ * Process-level memo — successes only (transient failures stay retryable).
+ * Bounded LRU: a flood of distinct keys must not grow this map without limit.
+ */
 const SERVER_ART_CACHE = new Map<string, string>();
+let serverArtCacheChars = 0;
+/** Concurrent identical requests share one provider call. */
+const SERVER_ART_INFLIGHT = new Map<string, Promise<string | null>>();
+
+function cacheGet(key: string): string | null {
+  const hit = SERVER_ART_CACHE.get(key);
+  if (hit === undefined) return null;
+  // Refresh recency — Map insertion order is the LRU order.
+  SERVER_ART_CACHE.delete(key);
+  SERVER_ART_CACHE.set(key, hit);
+  return hit;
+}
+
+function cacheSet(key: string, value: string): void {
+  if (value.length > MAX_CACHE_CHARS) return;
+  const previous = SERVER_ART_CACHE.get(key);
+  if (previous !== undefined) {
+    serverArtCacheChars -= previous.length;
+    SERVER_ART_CACHE.delete(key);
+  }
+  SERVER_ART_CACHE.set(key, value);
+  serverArtCacheChars += value.length;
+  while (
+    (SERVER_ART_CACHE.size > MAX_CACHE_ENTRIES || serverArtCacheChars > MAX_CACHE_CHARS) &&
+    SERVER_ART_CACHE.size > 0
+  ) {
+    const oldest = SERVER_ART_CACHE.keys().next();
+    if (oldest.done) break;
+    const evicted = SERVER_ART_CACHE.get(oldest.value);
+    serverArtCacheChars -= evicted?.length ?? 0;
+    SERVER_ART_CACHE.delete(oldest.value);
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* Dynamic scene selection — user preference, then genre, then era            */
@@ -243,7 +306,7 @@ const ERA_EMOTIONS = [
  *      never declared.
  */
 export function cardArtworkScene(
-  input: Pick<CardArtworkInput, "aesthetic">,
+  input: { aesthetic?: string | null },
   genreText: string,
   releaseYear: number | null,
 ): string {
@@ -348,84 +411,161 @@ async function tryGeminiImage(
 }
 
 export type GenerateCardArtworkOptions = {
+  /** Authenticated Supabase user; scopes server cache between accounts. */
+  userId?: string;
   /** Injectable fetch (for tests). Defaults to global fetch. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 };
 
 /**
+ * The brief is derived here, on the server, from validated encounter fields —
+ * the client never supplies prompt text. Pure and deterministic, so the same
+ * encounter always yields the same brief (and the same cache identity).
+ *
+ * `userMemory` is deliberately NOT part of the image brief: the listener's own
+ * note stays between them and the lore text, never the image provider.
+ */
+export function deriveArtworkBrief(input: CardArtworkInput): { prompt: string; scene: string } {
+  const encounter = {
+    artist: input.artist,
+    songTitle: input.title,
+    genre: input.genre ?? null,
+    releaseYear: input.releaseYear ?? null,
+    birthYear: input.birthYear ?? null,
+    encounterAge: input.encounterAge ?? null,
+    discoveredLater: input.discoveredLater === true,
+    cardIndex: input.cardIndex,
+  };
+  return {
+    prompt: buildMultidimensionalPrompt(encounter),
+    scene: cardArtworkSceneForGenre(encounter),
+  };
+}
+
+/** Cache identity — user + track + scene + one-way prompt digest. */
+export async function artworkCacheKey(
+  userId: string,
+  trackKey: string,
+  brief: { prompt: string; scene: string },
+): Promise<string> {
+  const fingerprint = await sha256Hex(brief.prompt);
+  return `${userId}::${trackKey}::${brief.scene}::${fingerprint}`;
+}
+
+/** Read-only peek — lets the endpoint skip a quota claim on a warm cache. */
+export async function peekCardArtwork(
+  userId: string,
+  input: CardArtworkInput,
+): Promise<string | null> {
+  const brief = deriveArtworkBrief(input);
+  return cacheGet(await artworkCacheKey(userId, input.trackKey, brief));
+}
+
+/**
  * Core generation logic, exported for tests. Never throws; returns the data
- * URL on success, null when no key is configured or every provider path
- * failed. Successful results are memoized per process.
+ * URL on success, null when no key is configured or the provider path failed.
+ * Successful results are memoized per process (only for an identified user).
  */
 export async function generateCardArtworkCore(
   input: CardArtworkInput,
   options: GenerateCardArtworkOptions = {},
 ): Promise<string | null> {
-  const built = buildCardArtworkPrompt(input.artist, input.title, {
-    genreText: `${input.title} ${input.artist} ${input.album ?? ""}`,
-    releaseYear: input.releaseYear ?? null,
-    aesthetic: input.aesthetic,
-    cardIndex: input.cardIndex,
-  });
-  // A blueprint-supplied brief wins over the internally built one; the
-  // resolved scene still feeds the cache identity below.
-  const prompt = input.promptOverride?.trim() || built.prompt;
-  const scene = built.scene;
-  // The scene is part of the cache identity — the same track re-imagined in
-  // a different aesthetic must generate a new painting, never reuse the old.
-  const cacheKey = `${input.trackKey}::${scene}`;
+  const brief = deriveArtworkBrief(input);
+  const prompt = brief.prompt;
+  const cacheKey = options.userId
+    ? await artworkCacheKey(options.userId, input.trackKey, brief)
+    : null;
 
-  const cached = SERVER_ART_CACHE.get(cacheKey);
-  if (cached) return cached;
+  if (cacheKey) {
+    const cached = cacheGet(cacheKey);
+    if (cached) return cached;
+  }
+  const inflightKey = cacheKey ?? `anon::${await sha256Hex(prompt)}`;
+  const pending = SERVER_ART_INFLIGHT.get(inflightKey);
+  if (pending) return pending;
 
-  const apiKey = getGeminiServerKey();
-  const fetchImpl = options.fetchImpl ?? fetch;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const generation = (async (): Promise<string | null> => {
+    const apiKey = getGeminiServerKey();
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    try {
+      // Gemini is the sole configured visual provider for the legacy Era Card.
+      const image = apiKey
+        ? await tryGeminiImage(prompt, apiKey, fetchImpl, controller.signal).catch(() => null)
+        : null;
+      if (image && cacheKey) cacheSet(cacheKey, image);
+      return image;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  })();
+  SERVER_ART_INFLIGHT.set(inflightKey, generation);
   try {
-    // Provider: Gemini native image generation. The former Imagen `:predict`
-    // tier was removed 2026-10-12 — `imagen-3.0-generate-002` returns 404
-    // (NOT_FOUND) in v1beta, so the chain was already always Gemini anyway.
-    // Needs GEMINI_API_KEY.
-    const image = apiKey
-      ? await tryGeminiImage(prompt, apiKey, fetchImpl, controller.signal).catch(() => null)
-      : null;
-    if (image) SERVER_ART_CACHE.set(cacheKey, image);
-    return image;
-  } catch {
-    return null;
+    return await generation;
   } finally {
-    clearTimeout(timeout);
+    if (SERVER_ART_INFLIGHT.get(inflightKey) === generation) {
+      SERVER_ART_INFLIGHT.delete(inflightKey);
+    }
   }
 }
 
 /** Test-only: reset the process-level memoization. */
 export function __clearCardArtworkServerCache(): void {
   SERVER_ART_CACHE.clear();
+  serverArtCacheChars = 0;
+  SERVER_ART_INFLIGHT.clear();
+}
+
+/**
+ * Server function. Order matters:
+ *   validate -> verify session -> warm-cache peek -> one-shot quota claim ->
+ *   provider call -> refund the claim when the provider produced nothing.
+ */
+/** The server-function body, exported so the boundary can be tested directly. */
+export async function runCardArtwork(data: CardArtworkInput): Promise<CardArtworkOutput> {
+  if (!data.trackKey || !data.title) return { image: null };
+
+  const caller = await resolveCaller(data.accessToken);
+  if (!caller) return { image: null };
+
+  // A warm painting is served without touching quota — it costs nothing.
+  const cached = await peekCardArtwork(caller.userId, data);
+  if (cached) return { image: cached };
+
+  const brief = deriveArtworkBrief(data);
+  let access: GenerationAccess | null = null;
+  try {
+    access = await reserveGeneration(caller, data.trackKey, brief.prompt);
+    if (!access) return { image: null };
+
+    const image = await generateCardArtworkCore(data, { userId: caller.userId });
+    if (!image) {
+      await refundGeneration(access);
+      return { image: null };
+    }
+    return { image };
+  } catch {
+    await refundGeneration(access);
+    return { image: null };
+  }
 }
 
 export const generateCardArtwork = createServerFn({ method: "POST" })
-  .inputValidator((input: CardArtworkInput) => ({
-    trackKey: String(input.trackKey ?? "").slice(0, 200),
-    artist: String(input.artist ?? "").slice(0, 200),
-    title: String(input.title ?? "").slice(0, 200),
-    releaseYear:
-      typeof input.releaseYear === "number" && Number.isFinite(input.releaseYear)
-        ? Math.floor(input.releaseYear)
-        : null,
-    cardIndex:
-      typeof input.cardIndex === "number" && Number.isFinite(input.cardIndex)
-        ? Math.floor(input.cardIndex)
-        : undefined,
-    album: typeof input.album === "string" ? input.album.slice(0, 200) : null,
-    aesthetic: typeof input.aesthetic === "string" ? input.aesthetic.slice(0, 100) : null,
-    promptOverride:
-      typeof input.promptOverride === "string" ? input.promptOverride.slice(0, 2000) : null,
+  .inputValidator((input: CardArtworkInput): CardArtworkInput => ({
+    trackKey: normalizeText(input.trackKey, 200),
+    artist: normalizeText(input.artist, 200),
+    title: normalizeText(input.title, 200),
+    album: normalizeText(input.album, 200) || null,
+    genre: normalizeText(input.genre, 100) || null,
+    releaseYear: normalizeInt(input.releaseYear, 1800, 2100),
+    cardIndex: normalizeInt(input.cardIndex, 0, 31) ?? undefined,
+    birthYear: normalizeInt(input.birthYear, 1900, 2100),
+    encounterAge: normalizeInt(input.encounterAge, 0, 120),
+    discoveredLater: input.discoveredLater === true,
+    accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
   }))
-  .handler(async ({ data }): Promise<CardArtworkOutput> => {
-    if (!data.trackKey || !data.title) return { image: null };
-    const image = await generateCardArtworkCore(data);
-    return { image };
-  });
+  .handler(({ data }) => runCardArtwork(data));

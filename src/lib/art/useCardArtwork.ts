@@ -1,47 +1,61 @@
 /**
  * useCardArtwork — client side of the decoupled visual pipeline.
  *
- * The Era Card face shows a Gemini/Imagen fine-art painting (generated
- * server-side, see `cardArtwork.server.ts`); the provider's album cover is
- * never used as card imagery. This hook owns the client cache tiers so a
- * painting is generated at most once per track:
+ * Three cache tiers, all scoped to the authenticated Supabase user:
+ *   1. module memory map (cleared when the identity changes),
+ *   2. localStorage (entries keyed by user, so a shared device never shows
+ *      another account's painting),
+ *   3. the server's bounded memo.
  *
- *   1. module-level in-memory Map  → instant re-renders within the session,
- *   2. localStorage (LRU-capped)   → survives a reload, quota-safe,
- *   3. the server function         → the only path that spends an API call.
- *
- * Status contract:
- *   - "idle":        no song — the caller renders its empty dark frame.
- *   - "loading":     generation in flight → gothic placeholder (shimmer).
- *   - "ready":       `imageUrl` holds the generated painting.
- *   - "unavailable": no API key / generation failed → static gothic
- *                    placeholder; the cover is never substituted back in.
+ * The hook never sends prompt text: the server derives the brief from the
+ * encounter fields below, so the route cannot be used as a general-purpose
+ * image generator. Concurrent mounts of the same card share one request.
  */
 import { useEffect, useState } from "react";
 
+import { ensureClientSession, resetClientSession } from "@/lib/supabase/session";
+import { getSupabase } from "@/lib/supabase/client";
 import type { Song } from "@/lib/song/types";
 
 import { generateCardArtwork } from "./cardArtwork.server";
+import {
+  buildMultidimensionalPrompt,
+  cardArtworkSceneForGenre,
+  type CardEncounter,
+} from "./cardBlueprint";
 
 const CARD_ART_STORAGE_KEY = "soundmap.card-art.v1";
-/** Cap the persistent tier — base64 paintings are heavy, quota is finite. */
 const MAX_PERSISTED_PAINTINGS = 12;
 
 export type CardArtworkStatus = "idle" | "loading" | "ready" | "unavailable";
-
-/** Session tier — lives for the page lifetime, zero I/O. */
 const MEMORY_CACHE = new Map<string, string>();
+/** One request per scoped key, even when several cards mount at once. */
+const INFLIGHT = new Map<string, Promise<string | null>>();
 
-/**
- * Cache identity: the provider's track id when one exists; manual entries
- * (whose providerId is a per-question slug like `manual-3`) fall back to the
- * artist+title pair so two identical manual entries share one painting.
- */
 export function cardArtworkKey(song: Song): string {
   if (song.provider === "manual" || !song.providerId) {
     return `manual:${song.artist.toLowerCase()}:${song.title.toLowerCase()}`;
   }
   return `${song.provider}:${song.providerId}`;
+}
+
+function promptHash(prompt: string, scene: string): string {
+  let hash = 2166136261;
+  const value = prompt + "::" + scene;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+export function cardArtworkCacheKey(
+  userId: string,
+  trackKey: string,
+  prompt: string,
+  scene: string,
+): string {
+  return `${userId}::${trackKey}::${promptHash(prompt, scene)}`;
 }
 
 function readPersisted(): Record<string, string> {
@@ -59,7 +73,6 @@ function readPersisted(): Record<string, string> {
   }
 }
 
-/** Persist LRU-capped; quota failures simply skip persistence (memory tier still works). */
 function writePersisted(key: string, image: string): void {
   try {
     const all = readPersisted();
@@ -72,90 +85,197 @@ function writePersisted(key: string, image: string): void {
     }
     window.localStorage.setItem(CARD_ART_STORAGE_KEY, JSON.stringify(all));
   } catch {
-    /* quota/private mode — the in-memory tier already has the painting */
+    // Storage quota/private mode — memory cache remains available.
   }
 }
 
-/** Test-only: reset the session tier. */
 export function __clearCardArtworkMemoryCache(): void {
   MEMORY_CACHE.clear();
+  INFLIGHT.clear();
+}
+
+/** Session-scoped memory entries for one identity only. */
+function clearMemoryForOtherUsers(userId: string): void {
+  for (const key of [...MEMORY_CACHE.keys()]) {
+    if (!key.startsWith(`${userId}::`)) MEMORY_CACHE.delete(key);
+  }
 }
 
 export function useCardArtwork(
   song: Song | null,
-  context: { cardIndex?: number } = {},
-): {
-  imageUrl: string | null;
-  status: CardArtworkStatus;
-} {
-  // Stable primitives — callers often rebuild Song objects every render, so
-  // the effect must key off identity-free values, never the object itself.
+  context: {
+    cardIndex?: number;
+    birthYear?: number | null;
+    encounterAge?: number | null;
+    discoveredLater?: boolean;
+    genre?: string | null;
+    userMemory?: string | null;
+    mood?: string | null;
+  } = {},
+): { imageUrl: string | null; status: CardArtworkStatus } {
   const key = song ? cardArtworkKey(song) : "";
   const artist = song?.artist ?? "";
   const title = song?.title ?? "";
   const album = song?.album ?? null;
   const releaseYear = song?.releaseYear ?? null;
   const cardIndex = context.cardIndex;
+  const genre = context.genre ?? null;
+  const birthYear = context.birthYear ?? null;
+  const encounterAge = context.encounterAge ?? null;
+  const discoveredLater = context.discoveredLater ?? false;
 
+  const encounter: CardEncounter = {
+    artist,
+    songTitle: title,
+    birthYear,
+    encounterAge,
+    discoveredLater,
+    genre,
+    userMemory: context.userMemory ?? null,
+    mood: context.mood ?? null,
+    releaseYear,
+    cardIndex,
+  };
+  // Client-side cache identity only — the server derives its own brief from
+  // the same fields and never accepts prompt text.
+  const promptIdentity = buildMultidimensionalPrompt(encounter);
+  const sceneIdentity = cardArtworkSceneForGenre(encounter);
+
+  const [userId, setUserId] = useState("");
+  const [sessionReady, setSessionReady] = useState(false);
   const [state, setState] = useState<{
     key: string;
     imageUrl: string | null;
     status: CardArtworkStatus;
   }>({ key: "", imageUrl: null, status: "idle" });
 
+  // Resolve the shared session and follow identity changes. A new identity
+  // invalidates every in-memory painting of the previous one.
+  useEffect(() => {
+    const supabase = getSupabase();
+    if (!supabase) {
+      setUserId("");
+      setSessionReady(true);
+      return;
+    }
+    let active = true;
+    void ensureClientSession().then((session) => {
+      if (!active) return;
+      setUserId(session?.userId ?? "");
+      setSessionReady(true);
+    });
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      resetClientSession();
+      const nextUserId = session?.user?.id ?? "";
+      clearMemoryForOtherUsers(nextUserId);
+      setUserId(nextUserId);
+    });
+    return () => {
+      active = false;
+      subscription.subscription.unsubscribe();
+    };
+  }, []);
+
+  const scopedKey =
+    userId && key ? cardArtworkCacheKey(userId, key, promptIdentity, sceneIdentity) : "";
+
   useEffect(() => {
     if (!key) {
       setState({ key: "", imageUrl: null, status: "idle" });
       return;
     }
-
-    const memory = MEMORY_CACHE.get(key);
-    if (memory) {
-      setState({ key, imageUrl: memory, status: "ready" });
+    if (!sessionReady) return;
+    if (!userId || !scopedKey) {
+      setState({ key: "", imageUrl: null, status: "unavailable" });
       return;
     }
-    const persisted = readPersisted()[key];
+
+    const memory = MEMORY_CACHE.get(scopedKey);
+    if (memory) {
+      setState({ key: scopedKey, imageUrl: memory, status: "ready" });
+      return;
+    }
+    const persisted = readPersisted()[scopedKey];
     if (persisted) {
-      MEMORY_CACHE.set(key, persisted);
-      setState({ key, imageUrl: persisted, status: "ready" });
+      MEMORY_CACHE.set(scopedKey, persisted);
+      setState({ key: scopedKey, imageUrl: persisted, status: "ready" });
       return;
     }
 
     let active = true;
-    setState({ key, imageUrl: null, status: "loading" });
+    setState({ key: scopedKey, imageUrl: null, status: "loading" });
     const fail = () => {
-      if (active) setState({ key, imageUrl: null, status: "unavailable" });
+      if (active) setState({ key: scopedKey, imageUrl: null, status: "unavailable" });
     };
-    try {
-      // Era + genre context travels with the request so the server builds
-      // the adaptive scene prompt (reggae wood / gothic candlelight / 80s
-      // neon / jazz club) instead of one static aesthetic.
-      void generateCardArtwork({
-        data: { trackKey: key, artist, title, album, releaseYear, cardIndex },
-      })
-        .then((out) => {
-          if (!active) return;
-          if (out.image) {
-            MEMORY_CACHE.set(key, out.image);
-            writePersisted(key, out.image);
-            setState({ key, imageUrl: out.image, status: "ready" });
-          } else {
-            setState({ key, imageUrl: null, status: "unavailable" });
-          }
-        })
-        .catch(fail);
-    } catch {
-      fail();
-    }
+
+    void (async () => {
+      try {
+        const session = await ensureClientSession();
+        if (!session || session.userId !== userId) return fail();
+
+        let request = INFLIGHT.get(scopedKey);
+        if (!request) {
+          request = generateCardArtwork({
+            data: {
+              trackKey: key,
+              artist,
+              title,
+              album,
+              releaseYear,
+              cardIndex,
+              genre,
+              birthYear,
+              encounterAge,
+              discoveredLater,
+              accessToken: session.accessToken,
+            },
+          })
+            .then((out) => out.image ?? null)
+            .catch(() => null);
+          INFLIGHT.set(scopedKey, request);
+          void request.finally(() => {
+            if (INFLIGHT.get(scopedKey) === request) INFLIGHT.delete(scopedKey);
+          });
+        }
+
+        const image = await request;
+        if (!active) return;
+        if (image) {
+          MEMORY_CACHE.set(scopedKey, image);
+          writePersisted(scopedKey, image);
+          setState({ key: scopedKey, imageUrl: image, status: "ready" });
+        } else {
+          setState({ key: scopedKey, imageUrl: null, status: "unavailable" });
+        }
+      } catch {
+        fail();
+      }
+    })();
 
     return () => {
       active = false;
     };
-  }, [key, artist, title, album, releaseYear, cardIndex]);
+  }, [
+    key,
+    scopedKey,
+    userId,
+    sessionReady,
+    artist,
+    title,
+    album,
+    releaseYear,
+    cardIndex,
+    genre,
+    birthYear,
+    encounterAge,
+    discoveredLater,
+  ]);
 
-  // A song change renders the placeholder synchronously — never a stale
-  // painting from the previous track while the new one generates.
   if (!song) return { imageUrl: null, status: "idle" };
-  if (state.key !== key) return { imageUrl: null, status: "loading" };
+  if (!scopedKey || state.key !== scopedKey) {
+    return { imageUrl: null, status: "loading" };
+  }
   return { imageUrl: state.imageUrl, status: state.status };
 }

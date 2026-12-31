@@ -123,7 +123,7 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn();
     const image = await generateCardArtworkCore(
       { trackKey: "itunes:42", artist: "Sting", title: "Fragile" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     expect(image).toBeNull();
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -134,14 +134,14 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk("aGVsbG8=")));
     const image = await generateCardArtworkCore(
       { trackKey: "itunes:42", artist: "Sting", title: "Fragile" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     expect(image).toBe("data:image/png;base64,aGVsbG8=");
     const url = (fetchImpl.mock.calls[0] as unknown[])[0] as string;
     expect(url).toContain("gemini-2.5-flash-image:generateContent");
     const init = (fetchImpl.mock.calls[0] as unknown[])[1] as { body: string };
     const body = JSON.parse(init.body) as { contents: { parts: { text: string }[] }[] };
-    expect(body.contents[0].parts[0].text).toContain("typographic vinyl sleeve echoing Sting");
+    expect(body.contents[0].parts[0].text).toContain("evoking Sting's aesthetic");
   });
 
   it("scopes the memoization by scene — a new aesthetic regenerates the track", async () => {
@@ -149,19 +149,19 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk()));
     const base = { trackKey: "itunes:42", artist: "Sting", title: "Fragile" };
     await generateCardArtworkCore(
-      { ...base, aesthetic: "gothic folk" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { ...base, genre: "gothic folk" },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     // Same track, different preferred aesthetic → different scene → a new
     // generation (the mock satisfies the Imagen primary path → 1 call each).
     await generateCardArtworkCore(
-      { ...base, aesthetic: "reggae dub" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { ...base, genre: "reggae dub" },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     // Same track + same aesthetic → memoized, no more calls.
     await generateCardArtworkCore(
-      { ...base, aesthetic: "reggae dub" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { ...base, genre: "reggae dub" },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
@@ -171,7 +171,7 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response("quota", { status: 429 }));
     const image = await generateCardArtworkCore(
       { trackKey: "itunes:99", artist: "Adele", title: "Rolling in the Deep" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     expect(image).toBeNull();
     // One provider path only — a 429 does not fan out to a second tier.
@@ -187,7 +187,7 @@ describe("generateCardArtworkCore", () => {
       const fetchImpl = vi.fn().mockResolvedValue(new Response("error", { status }));
       const image = await generateCardArtworkCore(
         { trackKey: "itunes:97", artist: "Adele", title: "Hello" },
-        { fetchImpl: fetchImpl as unknown as typeof fetch },
+        { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
       );
       expect(image).toBeNull();
       expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -205,7 +205,7 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response(body, { status: 200 }));
     const image = await generateCardArtworkCore(
       { trackKey: "itunes:96", artist: "X", title: "Y" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     expect(image).toBeNull();
   });
@@ -215,73 +215,86 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk()));
     const input = { trackKey: "itunes:42", artist: "Sting", title: "Fragile" };
     const first = await generateCardArtworkCore(input, {
+      userId: "user-a",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
     const second = await generateCardArtworkCore(input, {
+      userId: "user-a",
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
     expect(first).toBe(second);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("shares one cache entry between the artwork hook and the card route (no ::card suffix)", async () => {
-    // Regression guard for the double-paint bug: useCardArtwork and useCardLore
-    // (via generateCard.server.ts) must land on the SAME `trackKey::scene` key.
-    // The card route passes a blueprint promptOverride and a different cardinal
-    // context, but the cache identity is trackKey+scene only — so both calls
-    // must share one generation. A "::card" suffix on the card route would make
-    // the second call miss the cache and paint twice.
+  it("does not reuse artwork across different encounters for the same track", async () => {
     process.env.GEMINI_API_KEY = "test-key";
     const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk()));
-    const artworkCall = { trackKey: "itunes:42", artist: "Sting", title: "Fragile" };
-    const cardRouteCall = {
-      trackKey: "itunes:42", // same key — the card route must NOT add "::card"
+    const base = { trackKey: "itunes:42", artist: "Sting", title: "Fragile" };
+    await generateCardArtworkCore(base, {
+      userId: "user-a",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    // A different encounter age is a different brief → a different painting.
+    await generateCardArtworkCore(
+      { ...base, encounterAge: 15 },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
+    );
+    // The same encounter is memoized — no third provider call.
+    await generateCardArtworkCore(
+      { ...base, encounterAge: 15 },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not share cached paintings between different authenticated users", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk()));
+    const input = { trackKey: "itunes:42", artist: "Sting", title: "Fragile" };
+    await generateCardArtworkCore(input, {
+      userId: "user-a",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    await generateCardArtworkCore(input, {
+      userId: "user-b",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    await generateCardArtworkCore(input, {
+      userId: "user-a",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("deduplicates concurrent requests with the same user, track, scene and prompt", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    let resolveResponse: ((response: Response) => void) | undefined;
+    const fetchImpl = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveResponse = resolve;
+        }),
+    );
+    const input = {
+      trackKey: "itunes:42",
       artist: "Sting",
       title: "Fragile",
-      promptOverride:
-        "A multidimensional blueprint prompt with candlelight and a typographic sleeve.",
+      encounterAge: 9,
+      genre: "gothic folk",
     };
-    const first = await generateCardArtworkCore(artworkCall, {
+    const options = {
+      userId: "user-a",
       fetchImpl: fetchImpl as unknown as typeof fetch,
-    });
-    const second = await generateCardArtworkCore(cardRouteCall, {
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-    });
-    expect(first).toBe(second);
-    // Exactly one provider call across both hooks — the second call hit the
-    // shared process-level cache instead of regenerating.
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it("an 8-card journey spends exactly ONE generation per track (shared between hooks)", async () => {
-    // End-to-end call-count contract for the audit finding: 8 cards, each
-    // rendered by BOTH useCardArtwork (screen) and useCardLore (persist to
-    // gallery). With the shared trackKey, each card's two server calls hit the
-    // same cache entry → exactly 8 provider calls total (one per scene), not 16.
-    process.env.GEMINI_API_KEY = "test-key";
-    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk()));
-    const cards = [
-      { trackKey: "itunes:1", artist: "Sting", title: "Fragile" },
-      { trackKey: "itunes:2", artist: "Nirvana", title: "Lithium" },
-      { trackKey: "itunes:3", artist: "Adele", title: "Rolling in the Deep" },
-      { trackKey: "itunes:4", artist: "Eminem", title: "Lose Yourself" },
-      { trackKey: "itunes:5", artist: "Marvin Gaye", title: "Inner City Blues" },
-      { trackKey: "itunes:6", artist: "A-ha", title: "Take On Me" },
-      { trackKey: "itunes:7", artist: "Bob Marley", title: "Three Little Birds" },
-      { trackKey: "itunes:8", artist: "Miles Davis", title: "So What" },
-    ];
-    for (const card of cards) {
-      // useCardArtwork path (no promptOverride).
-      await generateCardArtworkCore(card, {
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-      });
-      // useCardLore → generateCard path (blueprint promptOverride, same key).
-      await generateCardArtworkCore(
-        { ...card, promptOverride: "card blueprint override prompt" },
-        { fetchImpl: fetchImpl as unknown as typeof fetch },
-      );
-    }
-    expect(fetchImpl).toHaveBeenCalledTimes(8);
+    };
+    const first = generateCardArtworkCore(input, options);
+    const second = generateCardArtworkCore(input, options);
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
+    resolveResponse?.(geminiImageOk());
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      "data:image/png;base64,d29ybGQ=",
+      "data:image/png;base64,d29ybGQ=",
+    ]);
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   it("does NOT share a cache entry when the track key differs (a manual ::card suffix would double-paint)", async () => {
@@ -292,11 +305,11 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(geminiImageOk()));
     await generateCardArtworkCore(
       { trackKey: "itunes:42", artist: "Sting", title: "Fragile" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     await generateCardArtworkCore(
       { trackKey: "itunes:42::card", artist: "Sting", title: "Fragile" },
-      { fetchImpl: fetchImpl as unknown as typeof fetch },
+      { userId: "user-a", fetchImpl: fetchImpl as unknown as typeof fetch },
     );
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
@@ -306,12 +319,18 @@ describe("generateCardArtworkCore", () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error("network down"));
     const input = { trackKey: "itunes:77", artist: "X", title: "Y" };
     expect(
-      await generateCardArtworkCore(input, { fetchImpl: fetchImpl as unknown as typeof fetch }),
+      await generateCardArtworkCore(input, {
+        userId: "user-a",
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      }),
     ).toBeNull();
     // Failure is not memoized — a later retry reaches the network again.
     fetchImpl.mockResolvedValueOnce(geminiImageOk("aGVsbG8="));
     expect(
-      await generateCardArtworkCore(input, { fetchImpl: fetchImpl as unknown as typeof fetch }),
+      await generateCardArtworkCore(input, {
+        userId: "user-a",
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      }),
     ).toBe("data:image/png;base64,aGVsbG8=");
   });
 });

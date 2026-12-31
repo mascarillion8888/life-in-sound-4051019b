@@ -19,8 +19,15 @@
  *
  * SECURITY:
  *   - LLM/image keys stay server-only (orchestra.ts / cardArtwork.server.ts).
- *   - The client passes its own access token; persistence runs under that
- *     user's RLS context, so one user can never write another's cards.
+ *   - The client passes its own access token; the session is verified here and
+ *     persistence runs under that user's RLS context, so one user can never
+ *     write another's cards.
+ *   - Prompt + scene are derived server-side from validated fields; the client
+ *     cannot inject prompt text.
+ *   - One ONE-SHOT quota claim guards the provider calls. A replayed request
+ *     is served from the persisted card (or denied) — it never buys a second
+ *     LLM call and never writes a duplicate row.
+ *   - The claim is refunded when neither provider produced anything.
  *   - Every failure degrades: lore → deterministic, image → null (gothic
  *     placeholder), persistence → skipped. This route never throws.
  */
@@ -32,7 +39,19 @@ import { DEFAULT_LANGUAGE, LANGUAGE_NAMES, isLanguage, type Language } from "@/l
 import { runRole } from "@/lib/llm/orchestra";
 import { callOpenRouter } from "@/lib/openrouter.server";
 
+import {
+  normalizeInt,
+  normalizeText,
+  resolveCaller,
+  type Caller,
+} from "@/lib/security/caller.server";
+
 import { generateCardArtworkCore } from "./cardArtwork.server";
+import {
+  refundGeneration,
+  reserveGeneration,
+  type GenerationAccess,
+} from "./generation-security.server";
 import {
   buildMultidimensionalPrompt,
   cardArtworkSceneForGenre,
@@ -81,11 +100,12 @@ export type GenerateCardOutput = {
   persisted: boolean;
 };
 
-const DAILY_LIMIT = 20; // ported from card-studio's per-user quota
-
 /* -------------------------------------------------------------------------- */
 /* Lore                                                                        */
 /* -------------------------------------------------------------------------- */
+
+/** Provider deadline for one lore attempt (both tiers share it). */
+const LORE_TIMEOUT_MS = 20_000;
 
 export function buildLorePrompt(encounter: CardEncounter & { language?: Language | null }): string {
   const language = isLanguage(encounter.language) ? encounter.language : DEFAULT_LANGUAGE;
@@ -110,19 +130,26 @@ export function buildLorePrompt(encounter: CardEncounter & { language?: Language
  * returns three candidates, so the token budget covers all of them.
  */
 async function writeLoreText(userPrompt: string, fetchImpl?: typeof fetch): Promise<string | null> {
+  // One deadline covers both tiers — a hung provider must not hold the card.
+  const signal = AbortSignal.timeout(LORE_TIMEOUT_MS);
   try {
     const viaOpenRouter = await callOpenRouter(
       [
         { role: "system", content: LORE_SYSTEM_PROMPT },
         { role: "user", content: userPrompt },
       ],
-      { temperature: 0.9, maxTokens: 900, fetchImpl },
+      { temperature: 0.9, maxTokens: 900, fetchImpl, signal },
     );
     if (viaOpenRouter != null) return viaOpenRouter;
   } catch {
     /* fall through to Groq */
   }
-  return runRole("summarizer", userPrompt, { temperature: 0.9, maxTokens: 900, fetchImpl });
+  return runRole("summarizer", userPrompt, {
+    temperature: 0.9,
+    maxTokens: 900,
+    fetchImpl,
+    signal,
+  });
 }
 
 /**
@@ -130,18 +157,29 @@ async function writeLoreText(userPrompt: string, fetchImpl?: typeof fetch): Prom
  * hygiene (leak / leading-age / copy / review-language / length) and the single
  * rewrite to `generateLoreCore` in the pure `loreEngine`.
  */
-export async function generateCardLoreCore(
+export async function generateCardLoreWithMeta(
   encounter: GenerateCardInput,
   options: { fetchImpl?: typeof fetch } = {},
-): Promise<string> {
+): Promise<{ text: string; viaProvider: boolean }> {
   const language = isLanguage(encounter.language) ? encounter.language : DEFAULT_LANGUAGE;
+  let providerAnswered = false;
   const { text } = await generateLoreCore(
     { ...encounter, languageName: LANGUAGE_NAMES[language] },
     async (userPrompt) => {
       const providerText = await writeLoreText(userPrompt, options.fetchImpl);
+      if (providerText != null) providerAnswered = true;
       return { text: providerText, via: "openrouter" as const };
     },
   );
+  // A provider answer that failed hygiene still counts as paid work.
+  return { text, viaProvider: providerAnswered };
+}
+
+export async function generateCardLoreCore(
+  encounter: GenerateCardInput,
+  options: { fetchImpl?: typeof fetch } = {},
+): Promise<string> {
+  const { text } = await generateCardLoreWithMeta(encounter, options);
   return text;
 }
 
@@ -173,29 +211,26 @@ export async function persistCardCore(
   lore: string,
   scene: string,
   image: string | null,
-  options: { supabaseUrl?: string; anonKey?: string } = {},
+  options: { supabaseUrl?: string; anonKey?: string; caller?: Caller } = {},
 ): Promise<boolean> {
-  const token = input.accessToken?.trim();
   const url = options.supabaseUrl ?? process.env.VITE_SUPABASE_URL;
   const anonKey = options.anonKey ?? process.env.VITE_SUPABASE_ANON_KEY;
-  if (!token || !url || !anonKey) return false;
+  const token = input.accessToken?.trim();
 
   try {
-    const supabase = createClient(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-      global: { headers: { Authorization: `Bearer ${token}` } },
-    });
-    const userId = (await supabase.auth.getUser(token)).data.user?.id;
+    // Reuse the already-verified caller when the route resolved one; the
+    // fallback path keeps this helper usable (and testable) on its own.
+    let supabase = options.caller?.supabase;
+    let userId = options.caller?.userId;
+    if (!supabase || !userId) {
+      if (!token || !url || !anonKey) return false;
+      supabase = createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { headers: { Authorization: `Bearer ${token}` } },
+      });
+      userId = (await supabase.auth.getUser(token)).data.user?.id;
+    }
     if (!userId) return false;
-
-    // Daily quota — same rule as card-studio's DAILY_LIMIT, enforced here
-    // because RLS counts rows, not rate.
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { count } = await supabase
-      .from("cards")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", since);
-    if ((count ?? 0) >= DAILY_LIMIT) return false;
 
     const cardId = crypto.randomUUID();
     let imagePath: string | null = null;
@@ -234,67 +269,128 @@ export async function persistCardCore(
   }
 }
 
+/** The stored shape a replay is allowed to serve without any provider call. */
+export type PersistedCardState = {
+  lore: string;
+  scene: string;
+  /** True when the stored card was written for this exact encounter. */
+  matchesRequest: boolean;
+};
+
+/**
+ * Read the caller's own persisted card for this track (RLS-scoped). Used to
+ * serve replays without a second LLM call: a replayed `generateCard` request
+ * returns the stored lore instead of regenerating it.
+ */
+export async function findPersistedCardCore(
+  caller: Caller,
+  input: GenerateCardInput,
+  scene: string,
+): Promise<PersistedCardState | null> {
+  try {
+    const { data, error } = await caller.supabase
+      .from("cards")
+      .select("lore, scene, user_memory, encounter_age, birth_year")
+      .eq("track_key", input.trackKey)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as {
+      lore: string | null;
+      scene: string | null;
+      user_memory: string | null;
+      encounter_age: number | null;
+      birth_year: number | null;
+    };
+    if (typeof row.lore !== "string" || row.lore.trim().length === 0) return null;
+    const matchesRequest =
+      (row.scene ?? "gothic") === scene &&
+      (row.user_memory ?? null) === (input.userMemory ?? null) &&
+      (row.encounter_age ?? null) === (input.encounterAge ?? null) &&
+      (row.birth_year ?? null) === (input.birthYear ?? null);
+    return { lore: row.lore, scene: row.scene ?? scene, matchesRequest };
+  } catch {
+    return null;
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Server function                                                             */
 /* -------------------------------------------------------------------------- */
 
-export const generateCard = createServerFn({ method: "POST" })
-  .inputValidator((input: GenerateCardInput): GenerateCardInput => ({
-    trackKey: String(input.trackKey ?? "").slice(0, 200),
-    artist: String(input.artist ?? "").slice(0, 200),
-    songTitle: String(input.songTitle ?? "").slice(0, 200),
-    genre: typeof input.genre === "string" ? input.genre.slice(0, 100) : null,
-    releaseYear:
-      typeof input.releaseYear === "number" && Number.isFinite(input.releaseYear)
-        ? Math.floor(input.releaseYear)
-        : null,
-    birthYear:
-      typeof input.birthYear === "number" && Number.isFinite(input.birthYear)
-        ? Math.floor(input.birthYear)
-        : null,
-    encounterAge:
-      typeof input.encounterAge === "number" && Number.isFinite(input.encounterAge)
-        ? Math.floor(input.encounterAge)
-        : null,
-    mood: typeof input.mood === "string" ? input.mood.slice(0, 40) : null,
-    userMemory: typeof input.userMemory === "string" ? input.userMemory.slice(0, 500) : null,
-    discoveredLater: input.discoveredLater === true,
-    cardIndex:
-      typeof input.cardIndex === "number" && Number.isFinite(input.cardIndex)
-        ? Math.floor(input.cardIndex)
-        : undefined,
-    language: isLanguage(input.language) ? input.language : null,
-    accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
-  }))
-  .handler(async ({ data }): Promise<GenerateCardOutput> => {
-    if (!data.trackKey || !data.songTitle) {
-      return { lore: "", image: null, scene: "gothic", persisted: false };
-    }
+/** The server-function body, exported so the boundary can be tested directly. */
+export async function runGenerateCard(data: GenerateCardInput): Promise<GenerateCardOutput> {
+  const empty = (scene: string): GenerateCardOutput => ({
+    lore: "",
+    image: null,
+    scene,
+    persisted: false,
+  });
+  if (!data.trackKey || !data.songTitle) return empty("gothic");
 
-    const encounter: CardEncounter = data;
-    const scene = cardArtworkSceneForGenre(encounter);
-    const prompt = buildMultidimensionalPrompt(encounter);
+  const encounter: CardEncounter = data;
+  const scene = cardArtworkSceneForGenre(encounter);
 
-    // Lore + painting are independent — run both, degrade each separately.
-    // The painting uses the SAME trackKey as the artwork hook
-    // (useCardArtwork → cardArtwork.server.ts), so both share one process-level
-    // cache entry per `trackKey::scene`. The generated painting is persisted to
-    // the gallery, and the QuizCard face shows it from the same cache tier —
-    // a "::card" suffix would mint a second key and silently double image
-    // generation (and archive a painting that differs from the on-screen one).
-    const [lore, image] = await Promise.all([
-      generateCardLoreCore(data),
-      generateCardArtworkCore({
+  const caller = await resolveCaller(data.accessToken);
+  if (!caller) return empty(scene);
+
+  // Replay guard: a card already stored for this encounter is served from
+  // the row — no provider call, no duplicate write.
+  const stored = await findPersistedCardCore(caller, data, scene);
+  if (stored?.matchesRequest) {
+    return { lore: stored.lore, image: null, scene: stored.scene, persisted: true };
+  }
+
+  const prompt = buildMultidimensionalPrompt(encounter);
+  let access: GenerationAccess | null = null;
+  try {
+    // Validate the caller and reserve one one-shot claim before any provider
+    // work. A replayed request is denied here (claim already spent).
+    access = await reserveGeneration(caller, data.trackKey, prompt);
+    if (!access) return empty(scene);
+
+    const lore = await generateCardLoreWithMeta(data);
+    const image = await generateCardArtworkCore(
+      {
         trackKey: data.trackKey,
         artist: data.artist,
         title: data.songTitle,
         releaseYear: data.releaseYear,
         cardIndex: data.cardIndex,
-        aesthetic: data.genre,
-        promptOverride: prompt,
-      }),
-    ]);
+        genre: data.genre,
+        birthYear: data.birthYear,
+        encounterAge: data.encounterAge,
+        discoveredLater: data.discoveredLater === true,
+      },
+      { userId: caller.userId },
+    );
 
-    const persisted = await persistCardCore(data, lore, scene, image);
-    return { lore, image, scene, persisted };
-  });
+    const persisted = await persistCardCore(data, lore.text, scene, image, { caller });
+    // Nothing was billed when neither provider answered — give the claim back.
+    if (!lore.viaProvider && image === null) await refundGeneration(access);
+
+    return { lore: lore.text, image, scene, persisted };
+  } catch {
+    await refundGeneration(access);
+    return empty(scene);
+  }
+}
+
+export const generateCard = createServerFn({ method: "POST" })
+  .inputValidator((input: GenerateCardInput): GenerateCardInput => ({
+    trackKey: normalizeText(input.trackKey, 200),
+    artist: normalizeText(input.artist, 200),
+    songTitle: normalizeText(input.songTitle, 200),
+    genre: normalizeText(input.genre, 100) || null,
+    releaseYear: normalizeInt(input.releaseYear, 1800, 2100),
+    birthYear: normalizeInt(input.birthYear, 1900, 2100),
+    encounterAge: normalizeInt(input.encounterAge, 0, 120),
+    mood: normalizeText(input.mood, 40) || null,
+    userMemory: normalizeText(input.userMemory, 500) || null,
+    discoveredLater: input.discoveredLater === true,
+    cardIndex: normalizeInt(input.cardIndex, 0, 31) ?? undefined,
+    language: isLanguage(input.language) ? input.language : null,
+    accessToken: typeof input.accessToken === "string" ? input.accessToken.slice(0, 4096) : null,
+  }))
+  .handler(({ data }) => runGenerateCard(data));
