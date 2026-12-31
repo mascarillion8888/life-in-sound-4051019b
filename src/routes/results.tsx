@@ -137,7 +137,9 @@ function LifeStory({
     let active = true;
     setStatus("loading");
 
-    getAccessToken().then((accessToken) => generateStory({ data: { profile, songs: songTitles, accessToken } }))
+    getAccessToken().then(
+      (accessToken) => generateStory({ data: { profile, songs: songTitles, accessToken } }),
+    )
       .then((result) => {
         if (!active) return;
         if (result && typeof result.story === "string" && result.story.length > 0) {
