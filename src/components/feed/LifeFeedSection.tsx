@@ -32,7 +32,13 @@ const defaultInsightFetcher: EntryInsightFetcher = ({ song, note, language }) =>
   getAccessToken()
     .then((accessToken) =>
       generateEntryInsight({
-        data: { songTitle: song.title, artist: song.artist || undefined, note, language, accessToken },
+        data: {
+          songTitle: song.title,
+          artist: song.artist || undefined,
+          note,
+          language,
+          accessToken,
+        },
       }),
     )
     .then((r) => r?.insight ?? null)
