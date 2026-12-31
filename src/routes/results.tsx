@@ -137,7 +137,10 @@ function LifeStory({
     let active = true;
     setStatus("loading");
 
-    getAccessToken().then((accessToken) => generateStory({ data: { profile, songs: songTitles, accessToken } }))
+    getAccessToken()
+      .then((accessToken) =>
+        generateStory({ data: { profile, songs: songTitles, accessToken } }),
+      )
       .then((result) => {
         if (!active) return;
         if (result && typeof result.story === "string" && result.story.length > 0) {
@@ -232,7 +235,11 @@ function DynamicMusicMap({
   useEffect(() => {
     setAnalysis(fallback);
     let active = true;
-    getAccessToken().then((accessToken) => generatePoeticAnalysis({ data: { profile, songs: songs.map((s) => s.title), language, accessToken } }))
+    getAccessToken().then((accessToken) =>
+      generatePoeticAnalysis({
+        data: { profile, songs: songs.map((s) => s.title), language, accessToken },
+      }),
+    )
       .then((result) => {
         if (active && result?.analysis) setAnalysis(result.analysis);
       })
