@@ -257,6 +257,40 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(adapter.calls, [])
         self.assertEqual(self.ledger.read_events()[-1]["event_type"], "tool_denied")
 
+    async def test_mutation_fails_closed_when_trusted_resolvers_are_missing(self) -> None:
+        adapter = RecordingAdapter()
+        registry = ToolRegistry(
+            PolicyEngine(), self.ledger, task_resolver=self.task_resolver,
+        )
+        registry.register(ToolSpec("github", {"update_file": ToolCapability.BRANCH_WRITE}), adapter)
+        result = await registry.invoke(
+            "security-task",
+            self.request(
+                operation="update_file",
+                target="branch:feature/security",
+                capability=ToolCapability.BRANCH_WRITE,
+                arguments={"path": "orchestra/agent_runtime/policy.py"},
+            ),
+        )
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(self.ledger.read_events()[-1]["event_type"], "tool_denied")
+
+    async def test_every_branch_write_capability_is_gated_even_for_unlisted_operation(self) -> None:
+        adapter = RecordingAdapter()
+        registry = self.registry()
+        registry.register(ToolSpec("github", {"custom_mutation": ToolCapability.BRANCH_WRITE}), adapter)
+        result = await registry.invoke(
+            "security-task",
+            self.request(
+                operation="custom_mutation",
+                target="branch:feature/security",
+                capability=ToolCapability.BRANCH_WRITE,
+            ),
+        )
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(adapter.calls, [])
+
     async def test_mutation_requires_verified_matching_feature_branch(self) -> None:
         self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
         self.supervisor.transition("security-task", __import__("orchestra.agent_runtime.models", fromlist=["TaskState"]).TaskState.PLANNING, reason="test")
