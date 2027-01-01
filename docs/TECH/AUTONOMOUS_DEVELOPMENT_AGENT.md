@@ -53,7 +53,7 @@
 Ajan, çelişen proje belgelerini şu sırayla çözmelidir:
 
 1. Kullanıcının en son açıkça onayladığı kararlar
-2. `ANA_YASA.md`
+2. `docs/ANA_YASA.md`
 3. `STATE.md`
 4. `docs/PROJECT_CONTROL.md`
 5. `docs/PROJECT_ROADMAP.md`
@@ -179,6 +179,21 @@ Kabul kriteri olmayan görev `EXECUTING` durumuna geçemez. Başlangıç SHA/bra
 | Verifier | Kabul kriteri ↔ kanıt eşlemesi, PASS/FAIL | Kanıt yokken DONE |
 | Safety Guardian | Risk/izin/secret/harcama kapısı | Yetki yükseltme veya kullanıcı adına onay uydurma |
 | Knowledge Curator | Doğrulanmış dersleri hafızaya aktarma | Tahmin veya tek seferlik hatayı kalıcı kural yapma |
+
+### 3.4 Mevcut dört kanonik proje rolüyle uyum
+
+`CLAUDE.md` içindeki dört rol korunur; yukarıdaki ayrıntılı roller yeni, bağımsız onay makamları değildir:
+
+| Kanonik rol | Bu mimarideki uzmanlaşmalar |
+|---|---|
+| Architecture Agent | Planner, Context Retriever, Researcher |
+| Coding Agent | Coder / Operator |
+| Review Agent | Reviewer, Safety Guardian |
+| Testing Agent | Tester, Verifier |
+
+Supervisor yalnızca iş akışını yönetir; mimari veya ürün kararı vermez. Knowledge Curator yalnızca Testing Agent doğrulamasından sonra kanıtlanmış dersleri kaydeder; hiçbir görevi tek başına onaylayamaz. Aynı rol çıktısı kendi kendini review/test edemez. `STATE.md` proje durumunun kanonik güncelleme noktası olmaya devam eder.
+
+---
 
 ---
 
