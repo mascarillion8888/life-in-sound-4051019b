@@ -276,6 +276,60 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(adapter.calls, [])
         self.assertEqual(self.ledger.read_events()[-1]["event_type"], "tool_denied")
 
+    async def test_resolver_exceptions_fail_closed_before_adapter(self) -> None:
+        adapter = RecordingAdapter()
+        cases = (
+            ToolRegistry(
+                PolicyEngine(), self.ledger,
+                task_resolver=lambda _task_id: (_ for _ in ()).throw(RuntimeError("task source offline")),
+            ),
+            ToolRegistry(
+                PolicyEngine(), self.ledger,
+                task_resolver=self.task_resolver,
+                task_state_resolver=lambda _task_id: (_ for _ in ()).throw(RuntimeError("state source offline")),
+                checkout_branch_resolver=lambda: "feature/security",
+            ),
+            ToolRegistry(
+                PolicyEngine(), self.ledger,
+                task_resolver=self.task_resolver,
+                task_state_resolver=self.task_state_resolver,
+                checkout_branch_resolver=lambda: (_ for _ in ()).throw(RuntimeError("git unavailable")),
+            ),
+        )
+        for registry in cases:
+            registry.register(
+                ToolSpec("github", {"update_file": ToolCapability.BRANCH_WRITE}), adapter,
+            )
+            result = await registry.invoke(
+                "security-task",
+                self.request(
+                    operation="update_file",
+                    target="branch:feature/security",
+                    capability=ToolCapability.BRANCH_WRITE,
+                    arguments={"path": "orchestra/agent_runtime/policy.py"},
+                ),
+            )
+            self.assertEqual(result.status, "denied")
+        self.assertEqual(adapter.calls, [])
+
+    async def test_non_branch_write_capabilities_also_require_executing_task(self) -> None:
+        self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
+        self.supervisor.transition("security-task", TaskState.PLANNING, reason="test")
+        self.supervisor.transition("security-task", TaskState.EXECUTING, reason="test")
+        adapter = RecordingAdapter()
+        registry = self.registry()
+        registry.register(ToolSpec("github", {"deploy": ToolCapability.PREVIEW_WRITE}), adapter)
+        result = await registry.invoke(
+            "security-task",
+            self.request(
+                operation="deploy",
+                target="preview:pr-42",
+                capability=ToolCapability.PREVIEW_WRITE,
+            ),
+        )
+        self.assertEqual(result.status, "success")
+        self.assertEqual(len(adapter.calls), 1)
+
     async def test_every_branch_write_capability_is_gated_even_for_unlisted_operation(self) -> None:
         adapter = RecordingAdapter()
         registry = self.registry()
