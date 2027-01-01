@@ -84,9 +84,17 @@ export function listRoles(): Record<OrchestraRole, string> {
 }
 
 function getApiKey(keyEnv: string): string | null {
-  // server-only env access. Never VITE_-prefixed.
-  const value = process.env?.[keyEnv];
-  return typeof value === "string" && value.length > 0 ? value : null;
+  // server-only env access. Never VITE_-prefixed. The lowercase alias keeps
+  // the existing Vercel Production variable named "groq" usable without
+  // reading, copying or exposing its secret value.
+  const aliases: Record<string, string[]> = {
+    GROQ_API_KEY: ["groq"],
+  };
+  for (const name of [keyEnv, ...(aliases[keyEnv] ?? [])]) {
+    const value = process.env?.[name];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return null;
 }
 
 function extractContent(payload: unknown): string | null {

@@ -67,6 +67,27 @@ describe("runRole timeouts", () => {
     expect(result).toBe("the answer");
   });
 
+  it("supports the existing lowercase Vercel groq environment variable", async () => {
+    vi.stubEnv("groq", "test-key");
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ choices: [{ message: { content: "ready" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+
+    await expect(
+      runRole("summarizer", "A short test prompt", {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      }),
+    ).resolves.toBe("ready");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0][1]?.headers).toMatchObject({
+      authorization: "Bearer test-key",
+    });
+  });
+
   it("never logs the provider response body on a non-OK response", async () => {
     vi.stubEnv("GROQ_API_KEY", "test-key");
     const secret = "GROQ_BODY_SECRET_must_not_be_logged";

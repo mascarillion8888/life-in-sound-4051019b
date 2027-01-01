@@ -16,6 +16,7 @@ import {
 } from "@/lib/life-feed";
 import { deterministicEntryInsight } from "@/lib/llm/poetic-analyzer";
 import { generateEntryInsight } from "@/lib/llm/generateAnalysis.server";
+import { getAccessToken } from "@/lib/supabase/session";
 import { LifeFeedInput, type SongSuggester } from "./LifeFeedInput";
 import { LifeFeedTimeline } from "./LifeFeedTimeline";
 import { CrisisSupportPanel } from "./CrisisSupportPanel";
@@ -28,9 +29,18 @@ export type EntryInsightFetcher = (input: {
 }) => Promise<string | null>;
 
 const defaultInsightFetcher: EntryInsightFetcher = ({ song, note, language }) =>
-  generateEntryInsight({
-    data: { songTitle: song.title, artist: song.artist || undefined, note, language },
-  })
+  getAccessToken()
+    .then((accessToken) =>
+      generateEntryInsight({
+        data: {
+          songTitle: song.title,
+          artist: song.artist || undefined,
+          note,
+          language,
+          accessToken,
+        },
+      }),
+    )
     .then((r) => r?.insight ?? null)
     .catch(() => null);
 

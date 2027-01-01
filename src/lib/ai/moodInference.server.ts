@@ -9,6 +9,9 @@
  *
  * SECURITY:
  *   - TanStack Start server function: runs only on the server.
+ *   - The caller's Supabase session is verified and one quota claim is taken
+ *     before the provider is called (`llm-guard.server.ts`); no session → no
+ *     call, so the endpoint cannot be used as a free LLM proxy.
  *   - The key is read by `callOpenRouter` from `OPENROUTER_API_KEY` — a
  *     server-only env var, NEVER `VITE_`-prefixed.
  *   - No key is ever returned or logged; the return type carries the mood only.
@@ -19,9 +22,14 @@ import { createServerFn } from "@tanstack/react-start";
 import type { Song } from "@/lib/song/types";
 import { extractJsonObject } from "@/lib/llm/poetic-analyzer";
 import { callOpenRouter } from "@/lib/openrouter.server";
+import { normalizeText } from "@/lib/security/caller.server";
+import { authorizeLlmCall, dedupeLlmCall, releaseLlmCall } from "@/lib/security/llm-guard.server";
 import { MOOD_SET } from "./moodInference";
 
-export type InferMoodInput = Pick<Song, "title" | "artist" | "genre">;
+export type InferMoodInput = Pick<Song, "title" | "artist" | "genre"> & {
+  /** Caller's Supabase access token — required; no session means no call. */
+  accessToken?: string | null;
+};
 export type InferMoodOutput = {
   mood: string | null;
 };
@@ -101,21 +109,46 @@ export async function callGeminiMoodInference(
  * Infer a song's mood. `null` means "use the honest fallback" (missing key,
  * provider/network error, unrecoverable or out-of-set output).
  */
-export const inferMoodServer = createServerFn({ method: "POST" })
-  .validator((input: InferMoodInput): InferMoodInput => input)
-  .handler(async ({ data }) => {
-    if (!data?.title?.trim()) {
-      return { mood: null } satisfies InferMoodOutput;
-    }
-    try {
-      const prompt = buildMoodPrompt(data);
+/**
+ * The endpoint body, exported so tests can prove the guard contract without a
+ * network round trip. The server function below is a thin wrapper.
+ */
+export async function runMoodInference(data: InferMoodInput): Promise<InferMoodOutput> {
+  const song: InferMoodInput = {
+    title: normalizeText(data?.title, 200),
+    artist: normalizeText(data?.artist, 200),
+    genre: normalizeText(data?.genre, 100),
+    accessToken: data?.accessToken ?? null,
+  };
+  if (!song.title) return { mood: null };
+
+  const admission = await authorizeLlmCall(
+    song.accessToken,
+    "mood",
+    `${song.title}|${song.artist}|${song.genre}`,
+  );
+  if (!admission) return { mood: null };
+
+  try {
+    const result = await dedupeLlmCall(admission, async (grant): Promise<InferMoodOutput> => {
+      const prompt = buildMoodPrompt(song);
       const raw = await callGeminiMoodInference(prompt, {
         signal: AbortSignal.timeout(8000),
       });
-      if (!raw) return { mood: null } satisfies InferMoodOutput;
-      const mood = parseMoodResponse(raw);
-      return { mood } satisfies InferMoodOutput;
-    } catch {
-      return { mood: null } satisfies InferMoodOutput;
-    }
-  });
+      // No provider answer means nothing was billed — refund the claim.
+      if (!raw) {
+        await releaseLlmCall(grant);
+        return { mood: null };
+      }
+      return { mood: parseMoodResponse(raw) };
+    });
+    return result ?? { mood: null };
+  } catch {
+    // The claim is refunded inside the shared window; this is only UI safety.
+    return { mood: null };
+  }
+}
+
+export const inferMoodServer = createServerFn({ method: "POST" })
+  .validator((input: InferMoodInput): InferMoodInput => input)
+  .handler(({ data }) => runMoodInference(data));
