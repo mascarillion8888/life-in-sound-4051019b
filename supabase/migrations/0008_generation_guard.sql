@@ -65,12 +65,13 @@ $$;
 
 DROP FUNCTION IF EXISTS public.release_card_generation(text);
 DROP FUNCTION IF EXISTS public.release_card_generation(uuid, text);
+DROP FUNCTION IF EXISTS public.release_card_generation(uuid, uuid);
 CREATE FUNCTION public.release_card_generation(p_user_id uuid, p_claim_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
-AS $
+AS $$
 BEGIN
   IF p_user_id IS NULL OR p_claim_id IS NULL THEN
     RETURN false;
@@ -79,7 +80,7 @@ BEGIN
    WHERE user_id = p_user_id AND claim_id = p_claim_id;
   RETURN FOUND;
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION public.reserve_card_generation(text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.release_card_generation(uuid, uuid) FROM PUBLIC, anon, authenticated;
