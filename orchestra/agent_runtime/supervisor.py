@@ -40,6 +40,12 @@ class TaskRecord:
 
 
 class Supervisor:
+    AUXILIARY_EVENT_TYPES = frozenset({
+        "tool_denied", "tool_dry_run", "tool_started", "tool_failed", "tool_succeeded",
+        "tool_budget_reserved", "role_started", "role_finished", "role_failed",
+        "repair_attempt", "repair_blocked", "repair_resolved",
+    })
+
     def __init__(self, ledger: RunLedger) -> None:
         self.ledger = ledger
         self._tasks: dict[str, TaskRecord] = {}
@@ -136,6 +142,10 @@ class Supervisor:
                     reason=str(payload.get("reason", "recovered")),
                     evidence=evidence,
                 )
+            elif event["event_type"] in cls.AUXILIARY_EVENT_TYPES:
+                # Tool, role and repair subsystems share the append-only ledger.
+                # Their events are recovered by their owning controllers.
+                continue
             else:
                 raise LedgerCorruptionError(f"unknown event type: {event['event_type']}")
         return supervisor
