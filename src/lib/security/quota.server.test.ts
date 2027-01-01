@@ -85,7 +85,9 @@ describe("quota.server — reserve runs as the caller", () => {
 
   it("treats a NULL claim (bucket full) as `denied`, not as a grant", async () => {
     mocks.callerRpc.mockResolvedValue({ data: null, error: null });
-    await expect(reserveLlmQuota(caller(), "analysis", REQUEST_KEY)).resolves.toEqual({ outcome: "denied" });
+    await expect(reserveLlmQuota(caller(), "analysis", REQUEST_KEY)).resolves.toEqual({
+      outcome: "denied",
+    });
   });
 });
 
