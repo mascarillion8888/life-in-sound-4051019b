@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from orchestra.agent_runtime import RunLedger
+from orchestra.agent_runtime import AcceptanceCriterion, AgentTask, RunLedger, Supervisor, TaskPriority, TaskSource
 from orchestra.agent_runtime.policy import (
     PolicyConfig,
     PolicyEngine,
@@ -34,6 +34,25 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.ledger = RunLedger(Path(self.temp.name) / "runs.jsonl")
+        self.supervisor = Supervisor(self.ledger)
+        self.supervisor.create_task(AgentTask(
+            id="task-1",
+            title="Policy test task",
+            source=TaskSource.USER,
+            priority=TaskPriority.P1,
+            baseline_branch="feature/policy-tests",
+            baseline_sha="abc123",
+            allowed_paths=("orchestra",),
+            excluded_paths=("orchestra/private",),
+            acceptance=(AcceptanceCriterion("A1", "Tool policy is enforced"),),
+        ))
+
+    def task_resolver(self, task_id: str):
+        record = self.supervisor.tasks.get(task_id)
+        return record.task if record else None
+
+    def registry(self, policy: PolicyEngine | None = None) -> ToolRegistry:
+        return ToolRegistry(policy or PolicyEngine(), self.ledger, task_resolver=self.task_resolver)
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -120,7 +139,7 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_denied_request_never_calls_adapter_and_is_audited(self) -> None:
         adapter = FakeAdapter()
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(ToolSpec("github", {"deploy": ToolCapability.PRODUCTION_WRITE}), adapter)
         result = await registry.invoke(
             "task-1",
@@ -138,7 +157,7 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
         )
         policy = PolicyEngine(config, ledger=self.ledger)
         adapter = FakeAdapter()
-        registry = ToolRegistry(policy, self.ledger)
+        registry = self.registry(policy)
         registry.register(ToolSpec("model", {"generate": ToolCapability.SPENDING}), adapter)
         request = self.request(
             tool="model", operation="generate", target="provider:test",
@@ -151,30 +170,30 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_successful_tool_call_is_audited_and_returns_data(self) -> None:
         adapter = FakeAdapter(result={"status": "ok"})
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(ToolSpec("github", {"read_file": ToolCapability.READ}), adapter)
-        result = await registry.invoke("task-1", self.request())
+        result = await registry.invoke("task-1", self.request(arguments={"path": "orchestra/agent_runtime/policy.py"}))
         self.assertEqual(result.status, "success")
         self.assertEqual(result.data, {"status": "ok"})
         self.assertEqual([e["event_type"] for e in self.ledger.read_events()], ["tool_started", "tool_succeeded"])
 
     async def test_secret_arguments_are_redacted_in_tool_audit(self) -> None:
         adapter = FakeAdapter(result="ok")
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(ToolSpec("github", {"read_file": ToolCapability.READ}), adapter)
-        request = self.request(arguments={"api_key": "gsk_1234567890abcdefghijklmnop"})
+        request = self.request(arguments={"path": "orchestra/agent_runtime/policy.py", "api_key": "gsk_1234567890abcdefghijklmnop"})
         await registry.invoke("task-1", request)
         raw = self.ledger.path.read_text(encoding="utf-8")
         self.assertNotIn("gsk_1234567890", raw)
 
     async def test_unknown_tool_is_denied(self) -> None:
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         result = await registry.invoke("task-1", self.request(tool="unknown"))
         self.assertEqual(result.status, "denied")
 
     async def test_operation_must_match_registered_capability(self) -> None:
         adapter = FakeAdapter()
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(ToolSpec("github", {"read_file": ToolCapability.READ}), adapter)
         result = await registry.invoke(
             "task-1", self.request(operation="delete_repo", capability=ToolCapability.READ)
@@ -184,9 +203,9 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_adapter_failure_is_caught_and_logged_without_error_text(self) -> None:
         adapter = FakeAdapter(error=RuntimeError("secret-bearing failure text"))
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(ToolSpec("github", {"read_file": ToolCapability.READ}), adapter)
-        result = await registry.invoke("task-1", self.request())
+        result = await registry.invoke("task-1", self.request(arguments={"path": "orchestra/agent_runtime/policy.py"}))
         self.assertEqual(result.status, "error")
         self.assertEqual(result.reason, "RuntimeError")
         raw = self.ledger.path.read_text(encoding="utf-8")
@@ -194,7 +213,7 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ledger.read_events()[-1]["event_type"], "tool_failed")
 
     async def test_duplicate_tool_registration_is_rejected(self) -> None:
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(ToolSpec("github", {"read_file": ToolCapability.READ}), FakeAdapter())
         with self.assertRaises(ValueError):
             registry.register(ToolSpec("github", {"read_file": ToolCapability.READ}), FakeAdapter())
