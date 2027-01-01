@@ -7,9 +7,10 @@
  *
  * Refunds run on a different trust path on purpose. `release_*` is executable
  * by `service_role` only, because a client that could delete its own claim
- * would reset its own daily cap. The service-role key is read from a server-only
- * env var (`SUPABASE_SERVICE_ROLE_KEY`, never `VITE_`-prefixed) and never
- * reaches the browser — `npm run check:bundle` enforces that. Without the key a
+ * would reset its own daily cap. The Supabase secret key is read server-side from
+ * `SUPABASE_SECRET_KEY` (preferred) or the legacy `SUPABASE_SERVICE_ROLE_KEY`
+ * fallback. Neither is `VITE_`-prefixed or reaches the browser —
+ * `npm run check:bundle` enforces that. Without a key a
  * refund is skipped (the claim stays spent), which fails safe for the quota.
  *
  * `unavailable` means the RPC could not be reached or is missing (migration not
