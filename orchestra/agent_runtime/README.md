@@ -34,8 +34,7 @@ python -m compileall -q orchestra/agent_runtime orchestra/tests
 ```
 
 A2b live GitHub/Vercel/Supabase adapters and a scheduled runtime remain separate
-integration work. A registry integrating branch mutations must supply trusted
-resolvers from `Supervisor` (`task_resolver` and `task_state_resolver`) and bind
-`checkout_branch_resolver` to the pinned workspace, e.g.
-`checkout_branch_resolver=workspace.current_branch`. Do not pass model-supplied
+integration work. Use `ToolRegistry.for_workspace(policy, ledger, supervisor=supervisor,
+workspace=workspace)` to bind trusted task/task-state resolvers and the pinned
+workspace's `current_branch` method in one place. Do not pass model-supplied
 state or branch values to these resolvers. No provider or production action is enabled by these core modules.
