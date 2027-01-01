@@ -53,7 +53,7 @@ async function callRpc(caller: Caller, fn: string, args: Record<string, unknown>
  */
 function serviceClient(): SupabaseClient | null {
   const env = supabaseServerEnv();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const serviceKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!env || !serviceKey) return null;
   return createClient(env.url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
