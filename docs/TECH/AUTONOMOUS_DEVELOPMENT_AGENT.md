@@ -53,7 +53,7 @@
 Ajan, çelişen proje belgelerini şu sırayla çözmelidir:
 
 1. Kullanıcının en son açıkça onayladığı kararlar
-2. `docs/ANA_YASA.md`
+2. `ANA_YASA.md`
 3. `STATE.md`
 4. `docs/PROJECT_CONTROL.md`
 5. `docs/PROJECT_ROADMAP.md`
