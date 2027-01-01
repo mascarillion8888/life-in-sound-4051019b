@@ -23,7 +23,7 @@ CREATE FUNCTION public.reserve_card_generation(p_track_key text)
 RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_user_id uuid := auth.uid();
@@ -73,7 +73,7 @@ CREATE FUNCTION public.release_card_generation(p_user_id uuid, p_claim_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
   IF p_user_id IS NULL OR p_claim_id IS NULL THEN
@@ -122,7 +122,7 @@ CREATE OR REPLACE FUNCTION public.reserve_llm_call(p_bucket text, p_request_key 
 RETURNS bigint
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_user_id uuid := auth.uid();
@@ -174,7 +174,7 @@ CREATE OR REPLACE FUNCTION public.release_llm_call(p_user_id uuid, p_reservation
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 BEGIN
   IF p_user_id IS NULL OR p_reservation_id IS NULL THEN
