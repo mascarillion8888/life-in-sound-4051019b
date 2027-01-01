@@ -124,7 +124,7 @@ class PolicyEngine:
                 return PolicyDecision(False, "network host is not allowlisted")
         if request.capability not in self.config.allowed_capabilities:
             return PolicyDecision(False, f"capability {request.capability.value} is not enabled")
-        if request.capability is ToolCapability.BRANCH_WRITE:
+        if request.capability is ToolCapability.BRANCH_WRITE and not dry_run:
             if not request.target.startswith("branch:") or request.target.lower() == "branch:main":
                 return PolicyDecision(False, "branch writes are restricted to non-main branches")
         if request.capability is ToolCapability.PREVIEW_WRITE and not request.target.startswith("preview:"):
@@ -343,7 +343,7 @@ class ToolRegistry:
                 "tool": request.tool, "operation": request.operation, "reason": reason,
             })
             return ToolResult("denied", reason=reason)
-        if is_mutation:
+        if is_mutation and not dry_run:
             try:
                 state = self.task_state_resolver(task_id) if self.task_state_resolver else None
             except Exception:
