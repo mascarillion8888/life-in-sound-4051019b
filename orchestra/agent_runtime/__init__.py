@@ -9,9 +9,12 @@ from .repair import FailureKind, RepairAction, RepairController, RepairDecision,
 from .queue import QueueEntry, TaskQueue
 from .lessons import Lesson, LessonStore
 from .supervisor import DuplicateTaskError, Supervisor, TaskRecord
+from .executor import AgentExecutor, ExecutionResult
 
 __all__ = [
     "AcceptanceCriterion",
+    "AgentExecutor",
+    "ExecutionResult",
     "AgentTask",
     "CanonicalRole",
     "FailureKind",
