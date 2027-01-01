@@ -14,8 +14,9 @@ provider calls.
   additionally requires a trusted `EXECUTING` task state and a real Git branch
   identity read through the pinned workspace root descriptor (not its replaceable
   pathname); absent/detached/mismatched checkout identity or resolver failures
-  are denied before the tool adapter is invoked. Preview, Production, secret-write,
-  destructive and spending capabilities also require a trusted `EXECUTING` task.
+  are denied before the tool adapter is invoked. Repository file/branch operations require `BRANCH_WRITE` specifically; they cannot
+  be relabeled as Preview writes. Preview, Production, secret-write, destructive
+  and spending capabilities also require a trusted `EXECUTING` task.
 - **A3:** four distinct canonical roles (Architecture, Coding, Review, Testing).
   Review and Testing must explicitly approve; a blocked review prevents testing.
 - **A4:** bounded self-repair. Permission, credential and quota failures block
