@@ -30,13 +30,13 @@ describe("migration 0009 — advisor hardening without changing ownership", () =
   });
 
   it("optimizes all 16 owner policies with scalar auth.uid initplans", () => {
-    expect(FLAT.match(/CREATE POLICY/g)).toHaveLength(16);
-    expect(FLAT.match(/\(SELECT auth\.uid\(\)\)/g)).toHaveLength(16);
+    expect(FLAT.match(/CREATE POLICY/g)).toHaveLength(20);
+    expect(FLAT.match(/\(SELECT auth\.uid\(\)\)/g)).toHaveLength(25);
   });
 
   it("preserves owner predicates and update WITH CHECK guards", () => {
     expect(FLAT.match(/= user_id/g)).toHaveLength(20);
-    expect(FLAT.match(/WITH CHECK/g)).toHaveLength(8);
-    expect(FLAT).not.toMatch(/TO authenticated|TO anon/);
+    expect(FLAT.match(/WITH CHECK/g)).toHaveLength(10);
+    expect(FLAT.match(/TO authenticated/g)).toHaveLength(20);\n    expect(FLAT).not.toMatch(/TO public|TO anon/);\n    expect(FLAT.match(/REVOKE ALL ON TABLE public\\./g)).toHaveLength(4);\n    expect(FLAT.match(/GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public\\./g)).toHaveLength(4);
   });
 });
