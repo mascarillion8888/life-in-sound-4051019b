@@ -6,6 +6,8 @@ from .policy import PolicyConfig, PolicyDecision, PolicyEngine, ToolCapability, 
 from .state_machine import InvalidTransitionError, allowed_transitions, validate_transition
 from .roles import CanonicalRole, PipelineResult, RolePipeline, RoleResult, RoleStatus
 from .repair import FailureKind, RepairAction, RepairController, RepairDecision, RepairFailure
+from .queue import QueueEntry, TaskQueue
+from .lessons import Lesson, LessonStore
 from .supervisor import DuplicateTaskError, Supervisor, TaskRecord
 
 __all__ = [
@@ -20,7 +22,11 @@ __all__ = [
     "PolicyConfig",
     "PolicyDecision",
     "PolicyEngine",
+    "Lesson",
+    "LessonStore",
     "PipelineResult",
+    "QueueEntry",
+    "TaskQueue",
     "RepairAction",
     "RepairController",
     "RepairDecision",
