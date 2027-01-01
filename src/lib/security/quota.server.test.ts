@@ -40,7 +40,9 @@ describe("quota.server — reserve runs as the caller", () => {
     mocks.createClient
       .mockReset()
       .mockImplementation((_url: string, key: string) =>
-        key === "service-key" || key === "secret-key"\n          ? { rpc: mocks.serviceRpc }\n          : { rpc: mocks.callerRpc },
+        key === "service-key" || key === "secret-key"
+          ? { rpc: mocks.serviceRpc }
+          : { rpc: mocks.callerRpc },
       );
   });
   afterEach(() => vi.unstubAllEnvs());
