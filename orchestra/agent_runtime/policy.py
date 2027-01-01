@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import math
+import re
 import threading
+from pathlib import PurePosixPath
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol
 
 from .ledger import RunLedger
+from .models import AgentTask
 
 
 class ToolCapability(str, Enum):
@@ -182,15 +186,69 @@ class ToolResult:
 class ToolRegistry:
     """Registry that checks tool schema and policy before any adapter call."""
 
-    def __init__(self, policy: PolicyEngine, ledger: RunLedger) -> None:
+    def __init__(
+        self,
+        policy: PolicyEngine,
+        ledger: RunLedger,
+        *,
+        task_resolver: Callable[[str], AgentTask | None] | None = None,
+    ) -> None:
         self.policy = policy
         self.ledger = ledger
+        # Resolver must read trusted task records (normally Supervisor), never model output.
+        self.task_resolver = task_resolver
         self._adapters: dict[str, tuple[ToolSpec, ToolAdapter]] = {}
 
     def register(self, spec: ToolSpec, adapter: ToolAdapter) -> None:
         if spec.name in self._adapters:
             raise ValueError(f"tool already registered: {spec.name}")
         self._adapters[spec.name] = (spec, adapter)
+
+    @staticmethod
+    def _normalize_scoped_path(value: str) -> str | None:
+        if not value or "\\x00" in value or "\\\\" in value or value.startswith("/"):
+            return None
+        if re.match(r"^[A-Za-z]:", value):
+            return None
+        parts = value.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            return None
+        normalized = PurePosixPath(value).as_posix()
+        return normalized if normalized == value else None
+
+    @classmethod
+    def _path_in_scope(cls, value: str, task: AgentTask) -> tuple[bool, str]:
+        normalized = cls._normalize_scoped_path(value)
+        if normalized is None:
+            return False, "path is absolute, non-canonical, or contains traversal"
+        allowed = [cls._normalize_scoped_path(item) for item in task.allowed_paths]
+        excluded = [cls._normalize_scoped_path(item) for item in task.excluded_paths]
+        if any(item is None for item in (*allowed, *excluded)):
+            return False, "task contains an invalid path boundary"
+        if any(normalized == item or normalized.startswith(item + "/") for item in excluded if item):
+            return False, "path is explicitly excluded by task scope"
+        if not any(normalized == item or normalized.startswith(item + "/") for item in allowed if item):
+            return False, "path is outside task allowed_paths"
+        return True, "path is within task scope"
+
+    @classmethod
+    def _request_paths(cls, request: ToolRequest) -> tuple[list[str], str | None]:
+        path_keys = {"path", "paths", "file_path", "file_paths", "source_path", "destination_path"}
+        paths: list[str] = []
+        for key in path_keys:
+            if key not in request.arguments:
+                continue
+            value = request.arguments[key]
+            if isinstance(value, str):
+                paths.append(value)
+            elif isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
+                paths.extend(value)
+            else:
+                return [], f"{key} must be a path string or list of strings"
+        file_operations = {"read_file", "write_file", "update_file", "delete_file", "list_directory", "create_file"}
+        if request.operation in file_operations and not paths:
+            return [], "file operation requires an explicit scoped path"
+        return paths, None
 
     async def invoke(self, task_id: str, request: ToolRequest, *, dry_run: bool = False) -> ToolResult:
         registered = self._adapters.get(request.tool)
@@ -212,6 +270,28 @@ class ToolRegistry:
                 {"tool": request.tool, "operation": request.operation, "reason": reason},
             )
             return ToolResult("denied", reason=reason)
+
+        task = self.task_resolver(task_id) if self.task_resolver is not None else None
+        if task is None or task.id != task_id:
+            reason = "trusted task scope is unavailable"
+            self.ledger.append("tool_denied", task_id, {
+                "tool": request.tool, "operation": request.operation, "reason": reason,
+            })
+            return ToolResult("denied", reason=reason)
+        paths, path_error = self._request_paths(request)
+        if path_error:
+            self.ledger.append("tool_denied", task_id, {
+                "tool": request.tool, "operation": request.operation, "reason": path_error,
+            })
+            return ToolResult("denied", reason=path_error)
+        for path in paths:
+            allowed, reason = self._path_in_scope(path, task)
+            if not allowed:
+                self.ledger.append("tool_denied", task_id, {
+                    "tool": request.tool, "operation": request.operation,
+                    "path": path, "reason": reason,
+                })
+                return ToolResult("denied", reason=reason)
 
         decision = self.policy.authorize(request, task_id=task_id, reserve_budget=not dry_run)
         if not decision.allowed:
