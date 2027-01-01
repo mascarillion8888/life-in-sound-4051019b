@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from orchestra.agent_runtime.policy import ToolCapability, ToolRequest
+from orchestra.agent_runtime import AcceptanceCriterion, AgentTask, RunLedger, Supervisor, TaskPriority, TaskSource
+from orchestra.agent_runtime.policy import PolicyEngine, ToolCapability, ToolRegistry, ToolRequest, ToolSpec
 from orchestra.agent_runtime.workspace import WorkspaceAdapter, WorkspaceSecurityError
 
 
@@ -62,6 +63,37 @@ class WorkspaceAdapterTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorkspaceSecurityError):
             await self.adapter.execute(self.request("read_file", "hardlink.txt"))
         self.assertEqual(self.outside.read_text(encoding="utf-8"), "outside-secret")
+
+
+    async def test_registry_enforces_task_scope_before_workspace_adapter(self):
+        ledger = RunLedger(Path(self.temp.name) / "registry.jsonl")
+        supervisor = Supervisor(ledger)
+        task = AgentTask(
+            id="workspace-task", title="Scoped workspace read", source=TaskSource.USER,
+            priority=TaskPriority.P1, baseline_branch="feat/workspace", baseline_sha="abc123",
+            allowed_paths=("safe",), excluded_paths=("safe/private",),
+            acceptance=(AcceptanceCriterion("A1", "read only scoped files"),),
+        )
+        supervisor.create_task(task)
+        registry = ToolRegistry(
+            PolicyEngine(), ledger,
+            task_resolver=lambda task_id: supervisor.tasks.get(task_id).task
+            if task_id in supervisor.tasks else None,
+        )
+        registry.register(ToolSpec("workspace", {"read_file": ToolCapability.READ}), self.adapter)
+        allowed = await registry.invoke(
+            "workspace-task",
+            ToolRequest("workspace", "read_file", "workspace:test", ToolCapability.READ,
+                        arguments={"path": "safe/hello.txt"}),
+        )
+        denied = await registry.invoke(
+            "workspace-task",
+            ToolRequest("workspace", "read_file", "workspace:test", ToolCapability.READ,
+                        arguments={"path": "outside.txt"}),
+        )
+        self.assertEqual(allowed.status, "success")
+        self.assertEqual(allowed.data, "hello")
+        self.assertEqual(denied.status, "denied")
 
     async def test_rejects_unsupported_operation_and_missing_update_target(self):
         with self.assertRaises(WorkspaceSecurityError):
