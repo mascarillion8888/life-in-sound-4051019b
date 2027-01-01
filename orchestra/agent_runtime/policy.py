@@ -330,15 +330,8 @@ class ToolRegistry:
                 ToolCapability.SPENDING,
             }
         )
-        if is_mutation and request.capability not in {
-            ToolCapability.BRANCH_WRITE,
-            ToolCapability.PREVIEW_WRITE,
-            ToolCapability.PRODUCTION_WRITE,
-            ToolCapability.SECRET_WRITE,
-            ToolCapability.DESTRUCTIVE,
-            ToolCapability.SPENDING,
-        }:
-            reason = "mutating operation requires a write capability"
+        if request.operation in mutating_operations and request.capability is not ToolCapability.BRANCH_WRITE:
+            reason = "repository mutation requires branch_write capability"
             self.ledger.append("tool_denied", task_id, {
                 "tool": request.tool, "operation": request.operation, "reason": reason,
             })
