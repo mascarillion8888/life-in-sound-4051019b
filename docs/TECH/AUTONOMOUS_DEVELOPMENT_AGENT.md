@@ -279,11 +279,12 @@ Kullanıcının genel otonomi talebi, ajanı güvenli ve geri alınabilir adıml
 - Restart recovery, idempotency, task lock.
 - Kabul: process restart sonrası tek bir tool adımı iki kez çalışmaz; görev durumu kanıtla geri yüklenir.
 
+**A1 çekirdeği** bu PR'da eklendi; Python testleri ve CI doğrulaması sürüyor.
+
 ### A2 — Tool Registry + Policy Engine
-- GitHub, Vercel, Supabase ve workspace adapter'ları.
-- Her tool için read/write/production/spend sınıflandırması.
-- Policy check, dry-run ve audit log.
-- Kabul: yasak işlem tool çağrısından önce engellenir; yetki hatası retry edilmez.
+- **A2a (çekirdek):** default-deny PolicyEngine, tool operation/capability eşlemesi, guarded ToolRegistry, dry-run, audit ledger, exact-operation grants, network host allowlist ve restart sonrası geri yüklenen harcama bütçesi.
+- **A2b (entegrasyon):** GitHub, Vercel, Supabase ve workspace adapter'ları; her tool için read/write/production/spend sınıflandırması.
+- Kabul: yasak işlem adapter çağrısından önce engellenir; main/Production, secret, destructive ve ücretli işler varsayılan olarak reddedilir; bütçe sınırı restart sonrasında da korunur; yetki hatası retry edilmez.
 
 ### A3 — Role pipeline
 - Planner → Researcher → Coder/Operator → Reviewer → Tester → Verifier → Knowledge Curator.
