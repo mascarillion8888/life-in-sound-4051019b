@@ -82,8 +82,17 @@ export async function releaseCardQuota(userId: string, reservationKey: string): 
   });
 }
 
-export async function reserveLlmQuota(caller: Caller, bucket: LlmBucket): Promise<LlmReservation> {
-  const result = await callRpc(caller, "reserve_llm_call", { p_bucket: bucket });
+export async function reserveLlmQuota(
+  caller: Caller,
+  bucket: LlmBucket,
+  requestKey: string,
+): Promise<LlmReservation> {
+  // The key is a SHA-256 digest produced by authorizeLlmCall; never send raw prompt text.
+  if (!/^[a-f0-9]{64}$/.test(requestKey)) return { outcome: "denied" };
+  const result = await callRpc(caller, "reserve_llm_call", {
+    p_bucket: bucket,
+    p_request_key: requestKey,
+  });
   if (result.error) return { outcome: "unavailable" };
   if (result.data === null || result.data === undefined || result.data === false) {
     return { outcome: "denied" };
