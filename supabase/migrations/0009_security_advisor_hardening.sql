@@ -93,10 +93,10 @@ CREATE POLICY "collection_entries_owner_delete" ON public.collection_entries FOR
 -- These tables are owned by Supabase Auth identities. Anonymous Auth users
 -- still use the authenticated Postgres role; unauthenticated anon-key requests
 -- receive no table privileges and cannot reach owner data.
-REVOKE ALL ON TABLE public.journeys FROM anon;
-REVOKE ALL ON TABLE public.cards FROM anon;
-REVOKE ALL ON TABLE public.profiles FROM anon;
-REVOKE ALL ON TABLE public.collection_entries FROM anon;
+REVOKE ALL ON TABLE public.journeys FROM anon, authenticated;
+REVOKE ALL ON TABLE public.cards FROM anon, authenticated;
+REVOKE ALL ON TABLE public.profiles FROM anon, authenticated;
+REVOKE ALL ON TABLE public.collection_entries FROM anon, authenticated;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.journeys TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.cards TO authenticated;
