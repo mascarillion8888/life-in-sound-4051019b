@@ -15,10 +15,10 @@
  * functions turn that denial into their existing nullable result, which the UI
  * already answers with the deterministic fallback.
  *
- * One logical request, one claim: admission (steps 1–3) is per request, but the
- * durable claim is acquired inside a per-identity single-flight, so concurrent
- * copies of the same request share one claim and one provider call instead of
- * burning one claim each.
+ * One logical request, one durable claim: the in-process single-flight shares
+ * the result with same-isolate followers. The database also enforces a unique
+ * (user, bucket, request_key) claim, so a replay from another isolate is denied
+ * before provider work instead of spending a second claim.
  */
 import { normalizeAccessToken, resolveCaller, sha256Hex, type Caller } from "./caller.server";
 import { reserveLlmQuota, releaseLlmQuota, type LlmBucket, type LlmClaimId } from "./quota.server";
@@ -105,7 +105,9 @@ export async function releaseLlmCall(grant: LlmGrant | null): Promise<void> {
  * N concurrent copies of one logical request cost one quota unit, not N. The
  * follower receives the leader's result, which is correct because the identity
  * (and therefore the prompt) is identical. Different users never share an
- * entry — the key is user-scoped.
+ * entry — the key is user-scoped. Across server isolates, the unique request
+ * key in migration 0008 prevents a second reservation; that isolate returns
+ * the controlled fallback rather than starting a duplicate provider call.
  *
  * At the in-flight ceiling, new distinct work is denied rather than evicting a
  * still-running entry. Eviction would let a replay of the evicted identity
