@@ -64,6 +64,14 @@ class WorkspaceAdapterTests(unittest.IsolatedAsyncioTestCase):
             await self.adapter.execute(self.request("read_file", "hardlink.txt"))
         self.assertEqual(self.outside.read_text(encoding="utf-8"), "outside-secret")
 
+    async def test_rejects_hardlinked_write_without_truncating_external_target(self):
+        hardlink = self.root / "hardlink-write.txt"
+        os.link(self.outside, hardlink)
+        for operation in ("write_file", "update_file"):
+            with self.subTest(operation=operation):
+                with self.assertRaises(WorkspaceSecurityError):
+                    await self.adapter.execute(self.request(operation, "hardlink-write.txt", content="overwritten"))
+                self.assertEqual(self.outside.read_text(encoding="utf-8"), "outside-secret")
 
     async def test_registry_enforces_task_scope_before_workspace_adapter(self):
         ledger = RunLedger(Path(self.temp.name) / "registry.jsonl")
