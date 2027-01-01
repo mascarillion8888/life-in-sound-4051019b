@@ -75,7 +75,10 @@ export async function reserveCardQuota(
 ): Promise<CardReservation> {
   const result = await callRpc(caller, "reserve_card_generation", { p_track_key: reservationKey });
   if (result.error) return { outcome: "unavailable" };
-  if (typeof result.data !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.data)) {
+  if (
+    typeof result.data !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.data)
+  ) {
     return { outcome: "denied" };
   }
   return { outcome: "reserved", claim: result.data };
