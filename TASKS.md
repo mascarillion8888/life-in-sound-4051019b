@@ -8,13 +8,13 @@
 
 ## P1 — Önemli (mevcut sprint içinde)
 
-- [ ] **Otonom Development Agent — A0/A1:** `docs/TECH/AUTONOMOUS_DEVELOPMENT_AGENT.md`
+- [ ] **Otonom Development Agent — A0/A1/A2a:** `docs/TECH/AUTONOMOUS_DEVELOPMENT_AGENT.md`
   mimari sözleşmesini uygula. İlk uygulama kapsamı yalnız provider/platform bağımsız
   Persistent Supervisor + Run Ledger çekirdeğidir: state machine, append-only ledger,
-  restart recovery, idempotency ve secret redaction. Ürün runtime'ına bağlama;
+  restart recovery, idempotency, secret redaction ve default-deny tool policy. Ürün runtime'ına bağlama;
   Production/DB write, provider çağrısı, scheduled runner, self-repair ve otomatik
   merge bu görev kapsamı dışındadır. Kabul: transition, recovery, duplicate task,
-  secret redaction ve yasak geçiş testleri; Reviewer + Verifier ayrı onayı.
+  secret redaction, yasak geçiş, tool allowlist, Production/secret deny, dry-run ve persistent budget testleri; Reviewer + Verifier ayrı onayı.
 
 - [x] **mood inference:** `src/lib/ai/moodInference.ts` oluştur — LLM tabanlı,
   deterministik (temp 0), 9 kapalı mood setiyle sınırlı, bilinmeyende null.
