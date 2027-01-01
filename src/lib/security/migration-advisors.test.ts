@@ -8,6 +8,21 @@ const SQL = readFileSync(
 );
 const FLAT = SQL.replace(/\s+/g, " ");
 
+const QUOTA_SQL = [
+  "0007_generation_limits.sql",
+  "0008_generation_guard.sql",
+].map((file) =>
+  readFileSync(resolve(process.cwd(), "supabase/migrations", file), "utf8"),
+).join("\\n").replace(/\\s+/g, " ");
+
+describe("quota RPC search_path hardening", () => {
+  it("pins every SECURITY DEFINER quota RPC to an empty search_path", () => {
+    expect(QUOTA_SQL.match(/SECURITY DEFINER/g)).toHaveLength(5);
+    expect(QUOTA_SQL.match(/SET search_path = ''/g)).toHaveLength(5);
+    expect(QUOTA_SQL).not.toContain("SET search_path = public");
+  });
+});
+
 describe("migration 0009 — advisor hardening without changing ownership", () => {
   it("pins both trigger functions to an empty search_path", () => {
     expect(FLAT.match(/SET search_path = ''/g)).toHaveLength(2);
