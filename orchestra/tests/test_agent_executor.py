@@ -11,12 +11,12 @@ from orchestra.agent_runtime import (
 )
 
 
-def make_task(task_id: str = "exec-task", priority: TaskPriority = TaskPriority.P1) -> AgentTask:
+def make_task(task_id: str = "exec-task", priority: TaskPriority = TaskPriority.P1, required_evidence: tuple[str, ...] = ("architecture evidence",)) -> AgentTask:
     return AgentTask(
         id=task_id, title="Execute queued task", source=TaskSource.USER, priority=priority,
         baseline_branch="feat/executor", baseline_sha="abc123",
         allowed_paths=("orchestra/agent_runtime",), excluded_paths=("src",),
-        acceptance=(AcceptanceCriterion("A1", "all role gates pass", ("role evidence",)),),
+        acceptance=(AcceptanceCriterion("A1", "all role gates pass", required_evidence),),
     )
 
 
@@ -75,6 +75,14 @@ class AgentExecutorTests(unittest.IsolatedAsyncioTestCase):
         pipeline, _ = self.pipeline(CanonicalRole.ARCHITECTURE)
         result = await AgentExecutor(self.supervisor, self.queue, pipeline).run_next()
         self.assertEqual(result.state, TaskState.BLOCKED)
+
+
+    async def test_missing_acceptance_evidence_prevents_done(self):
+        self.queue.enqueue(make_task(required_evidence=("security scan",)))
+        pipeline, _ = self.pipeline()
+        result = await AgentExecutor(self.supervisor, self.queue, pipeline).run_next()
+        self.assertEqual(result.state, TaskState.FAILED)
+        self.assertEqual(self.supervisor.tasks["exec-task"].state, TaskState.FAILED)
 
     async def test_empty_queue_returns_none(self):
         pipeline, _ = self.pipeline()
