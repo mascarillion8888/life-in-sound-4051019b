@@ -69,7 +69,7 @@ describe("runRole timeouts", () => {
 
   it("supports the existing lowercase Vercel groq environment variable", async () => {
     vi.stubEnv("groq", "test-key");
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       new Response(JSON.stringify({ choices: [{ message: { content: "ready" } }] }), {
         status: 200,
         headers: { "content-type": "application/json" },
