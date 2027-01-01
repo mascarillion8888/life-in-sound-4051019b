@@ -30,8 +30,10 @@ const ANON_IP_BURST = { limit: 10, windowMs: 3_600_000 };
 export type GenerationAccess = {
   caller: Caller;
   userId: string;
-  /** Track + prompt digest — the exact claim to refund on failure. */
+  /** Deterministic request identity, stored without raw prompt text. */
   reservationKey: string;
+  /** Immutable database claim id; a stale refund cannot delete a later retry. */
+  claimId: string;
 };
 
 /**
@@ -62,9 +64,9 @@ export async function reserveGeneration(
   const reservationKey = `${key.slice(0, 120)}:${digest}`;
 
   const outcome = await reserveCardQuota(caller, reservationKey);
-  if (outcome !== "reserved") return null;
+  if (outcome.outcome !== "reserved") return null;
 
-  return { caller, userId: caller.userId, reservationKey };
+  return { caller, userId: caller.userId, reservationKey, claimId: outcome.claim };
 }
 
 /** Verify the token, then reserve. Convenience for single-shot entry points. */
@@ -84,9 +86,9 @@ export async function authorizeCardGeneration(
  *
  * Runs on the service-role path: `release_card_generation` is not executable by
  * clients (that would let them reset their own daily cap), and it names the
- * exact user + claim, so it can never release a concurrent request's claim.
+ * immutable claim id, so a delayed refund cannot release a later retry's claim.
  */
 export async function refundGeneration(access: GenerationAccess | null): Promise<void> {
   if (!access) return;
-  await releaseCardQuota(access.userId, access.reservationKey);
+  await releaseCardQuota(access.userId, access.claimId);
 }

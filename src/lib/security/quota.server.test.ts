@@ -23,6 +23,7 @@ import {
 } from "./quota.server";
 
 const REQUEST_KEY = "a".repeat(64);
+const CARD_CLAIM_ID = "00000000-0000-4000-8000-000000000001";
 
 function caller(): Caller {
   return {
@@ -45,16 +46,19 @@ describe("quota.server — reserve runs as the caller", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it("maps a fresh claim to `reserved`", async () => {
-    mocks.callerRpc.mockResolvedValue({ data: true, error: null });
-    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toBe("reserved");
+    mocks.callerRpc.mockResolvedValue({ data: CARD_CLAIM_ID, error: null });
+    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toEqual({
+      outcome: "reserved",
+      claim: CARD_CLAIM_ID,
+    });
     expect(mocks.callerRpc).toHaveBeenCalledWith("reserve_card_generation", {
       p_track_key: "itunes:42:abc",
     });
   });
 
   it("maps a rejected claim to `denied`", async () => {
-    mocks.callerRpc.mockResolvedValue({ data: false, error: null });
-    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toBe("denied");
+    mocks.callerRpc.mockResolvedValue({ data: null, error: null });
+    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toEqual({ outcome: "denied" });
   });
 
   it("maps an unreachable RPC to `unavailable` — the caller must then deny", async () => {
@@ -107,7 +111,7 @@ describe("quota.server — refund runs as service_role only", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it("builds the refund client with the service-role key", async () => {
-    await releaseCardQuota("user-1", "itunes:42:abc");
+    await releaseCardQuota("user-1", CARD_CLAIM_ID);
     expect(mocks.createClient).toHaveBeenCalledWith(
       "https://example.supabase.co",
       "service-key",
@@ -116,10 +120,10 @@ describe("quota.server — refund runs as service_role only", () => {
   });
 
   it("names the exact user + claim when refunding a card", async () => {
-    await expect(releaseCardQuota("user-1", "itunes:42:abc")).resolves.toBe(true);
+    await expect(releaseCardQuota("user-1", CARD_CLAIM_ID)).resolves.toBe(true);
     expect(mocks.serviceRpc).toHaveBeenCalledWith("release_card_generation", {
       p_user_id: "user-1",
-      p_track_key: "itunes:42:abc",
+      p_claim_id: CARD_CLAIM_ID,
     });
     expect(mocks.callerRpc).not.toHaveBeenCalled();
   });
@@ -138,7 +142,7 @@ describe("quota.server — refund runs as service_role only", () => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
     await expect(releaseLlmQuota("user-1", 42)).resolves.toBe(false);
-    await expect(releaseCardQuota("user-1", "itunes:42:abc")).resolves.toBe(false);
+    await expect(releaseCardQuota("user-1", CARD_CLAIM_ID)).resolves.toBe(false);
     expect(mocks.serviceRpc).not.toHaveBeenCalled();
     expect(mocks.callerRpc).not.toHaveBeenCalled();
   });

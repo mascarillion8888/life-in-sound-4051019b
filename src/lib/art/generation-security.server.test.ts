@@ -18,6 +18,7 @@ import {
 import { __resetRateLimits } from "@/lib/security/rate-limit.server";
 
 const TOKEN = "header.payload.signature";
+const CARD_CLAIM_ID = "00000000-0000-4000-8000-000000000001";
 
 function caller(isAnonymous = true) {
   return {
@@ -36,7 +37,7 @@ describe("authorizeCardGeneration", () => {
       data: { user: { id: "anonymous-user-1", is_anonymous: true } },
       error: null,
     });
-    mocks.rpc.mockReset().mockResolvedValue({ data: true, error: null });
+    mocks.rpc.mockReset().mockResolvedValue({ data: CARD_CLAIM_ID, error: null });
     mocks.serviceRpc.mockReset().mockResolvedValue({ data: true, error: null });
     mocks.createClient
       .mockReset()
@@ -69,7 +70,7 @@ describe("authorizeCardGeneration", () => {
   });
 
   it("rejects when the atomic quota reservation denies the request", async () => {
-    mocks.rpc.mockResolvedValueOnce({ data: false, error: null });
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: null });
     await expect(authorizeCardGeneration(TOKEN, "itunes:42", "prompt")).resolves.toBeNull();
   });
 
@@ -82,6 +83,7 @@ describe("authorizeCardGeneration", () => {
     const access = await authorizeCardGeneration(TOKEN, "itunes:42", "private prompt");
     expect(access?.userId).toBe("anonymous-user-1");
     expect(access?.reservationKey).toMatch(/^itunes:42:[a-f0-9]{64}$/);
+    expect(access?.claimId).toBe(CARD_CLAIM_ID);
     expect(mocks.rpc).toHaveBeenCalledWith("reserve_card_generation", {
       p_track_key: expect.stringMatching(/^itunes:42:[a-f0-9]{64}$/),
     });
@@ -120,7 +122,7 @@ describe("authorizeCardGeneration", () => {
     await refundGeneration(access);
     expect(mocks.serviceRpc).toHaveBeenCalledWith("release_card_generation", {
       p_user_id: "anonymous-user-1",
-      p_track_key: access?.reservationKey,
+      p_claim_id: access?.claimId,
     });
   });
 
@@ -155,10 +157,10 @@ describe("reserveGeneration — one-shot claims", () => {
   });
 
   it("denies the replay of an already-spent claim", async () => {
-    mocks.rpc.mockResolvedValueOnce({ data: true, error: null });
+    mocks.rpc.mockResolvedValueOnce({ data: CARD_CLAIM_ID, error: null });
     await expect(reserveGeneration(caller(false), "itunes:9", "p")).resolves.not.toBeNull();
     // The database reports "already reserved" for the second attempt.
-    mocks.rpc.mockResolvedValueOnce({ data: false, error: null });
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: null });
     await expect(reserveGeneration(caller(false), "itunes:9", "p")).resolves.toBeNull();
   });
 

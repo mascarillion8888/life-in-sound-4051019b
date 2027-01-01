@@ -27,10 +27,10 @@ function functionBody(name: string): string {
 describe("migration 0008 — refund RPCs are server-only", () => {
   it("revokes card refund execution from every client role", () => {
     expect(FLAT).toContain(
-      "REVOKE ALL ON FUNCTION public.release_card_generation(uuid, text) FROM PUBLIC, anon, authenticated;",
+      "REVOKE ALL ON FUNCTION public.release_card_generation(uuid, uuid) FROM PUBLIC, anon, authenticated;",
     );
     expect(FLAT).toContain(
-      "GRANT EXECUTE ON FUNCTION public.release_card_generation(uuid, text) TO service_role;",
+      "GRANT EXECUTE ON FUNCTION public.release_card_generation(uuid, uuid) TO service_role;",
     );
   });
 
@@ -55,8 +55,8 @@ describe("migration 0008 — refund RPCs are server-only", () => {
   it("binds every refund to the exact claim, not to whoever asks last", () => {
     const card = functionBody("release_card_generation");
     expect(card).toContain("p_user_id uuid");
-    expect(card).toContain("p_track_key text");
-    expect(card).toContain("WHERE user_id = p_user_id AND track_key = p_track_key");
+    expect(card).toContain("p_claim_id uuid");
+    expect(card).toContain("WHERE user_id = p_user_id AND claim_id = p_claim_id");
 
     const llm = functionBody("release_llm_call");
     expect(llm).toContain("p_user_id uuid");
@@ -70,6 +70,10 @@ describe("migration 0008 — refund RPCs are server-only", () => {
   });
 
   it("hands the caller the claim id so a refund can name it", () => {
+    expect(FLAT).toContain(
+      "FUNCTION public.reserve_card_generation(p_track_key text) RETURNS uuid",
+    );
+    expect(functionBody("reserve_card_generation")).toContain("RETURNING claim_id INTO v_claim_id");
     expect(FLAT).toContain(
       "FUNCTION public.reserve_llm_call(p_bucket text, p_request_key text) RETURNS bigint",
     );

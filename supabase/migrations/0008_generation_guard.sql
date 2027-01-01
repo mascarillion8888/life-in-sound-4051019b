@@ -12,10 +12,12 @@ BEGIN;
 
 -- Era Card generation reservations (one-shot).
 ALTER TABLE public.card_generation_reservations
-  ADD COLUMN IF NOT EXISTS is_anonymous boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS is_anonymous boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS claim_id uuid NOT NULL DEFAULT gen_random_uuid();
 
-CREATE OR REPLACE FUNCTION public.reserve_card_generation(p_track_key text)
-RETURNS boolean
+DROP FUNCTION IF EXISTS public.reserve_card_generation(text);
+CREATE FUNCTION public.reserve_card_generation(p_track_key text)
+RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
@@ -25,11 +27,11 @@ DECLARE
   v_is_anon boolean := coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false);
   v_daily_limit integer;
   v_count integer;
-  v_inserted boolean;
+  v_claim_id uuid;
 BEGIN
   IF v_user_id IS NULL OR p_track_key IS NULL
      OR char_length(p_track_key) < 1 OR char_length(p_track_key) > 200 THEN
-    RETURN false;
+    RETURN NULL;
   END IF;
 
   v_daily_limit := CASE WHEN v_is_anon THEN 6 ELSE 20 END;
@@ -42,10 +44,10 @@ BEGIN
     (user_id, track_key, created_at, is_anonymous)
   VALUES (v_user_id, p_track_key, now(), v_is_anon)
   ON CONFLICT (user_id, track_key) DO NOTHING
-  RETURNING true INTO v_inserted;
+  RETURNING claim_id INTO v_claim_id;
 
-  IF v_inserted IS NOT TRUE THEN
-    RETURN false;
+  IF v_claim_id IS NULL THEN
+    RETURN NULL;
   END IF;
 
   SELECT count(*) INTO v_count
@@ -53,36 +55,36 @@ BEGIN
    WHERE user_id = v_user_id AND created_at >= now() - interval '24 hours';
   IF v_count > v_daily_limit THEN
     DELETE FROM public.card_generation_reservations
-     WHERE user_id = v_user_id AND track_key = p_track_key;
-    RETURN false;
+     WHERE user_id = v_user_id AND claim_id = v_claim_id;
+    RETURN NULL;
   END IF;
 
-  RETURN true;
+  RETURN v_claim_id;
 END;
 $$;
 
 DROP FUNCTION IF EXISTS public.release_card_generation(text);
-CREATE OR REPLACE FUNCTION public.release_card_generation(p_user_id uuid, p_track_key text)
+DROP FUNCTION IF EXISTS public.release_card_generation(uuid, text);
+CREATE FUNCTION public.release_card_generation(p_user_id uuid, p_claim_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
-AS $$
+AS $
 BEGIN
-  IF p_user_id IS NULL OR p_track_key IS NULL
-     OR char_length(p_track_key) < 1 OR char_length(p_track_key) > 200 THEN
+  IF p_user_id IS NULL OR p_claim_id IS NULL THEN
     RETURN false;
   END IF;
   DELETE FROM public.card_generation_reservations
-   WHERE user_id = p_user_id AND track_key = p_track_key;
+   WHERE user_id = p_user_id AND claim_id = p_claim_id;
   RETURN FOUND;
 END;
-$$;
+$;
 
 REVOKE ALL ON FUNCTION public.reserve_card_generation(text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.release_card_generation(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.release_card_generation(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_card_generation(text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.release_card_generation(uuid, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.release_card_generation(uuid, uuid) TO service_role;
 
 -- LLM call quota (analysis / story / mood / insight).
 CREATE TABLE IF NOT EXISTS public.llm_call_reservations (

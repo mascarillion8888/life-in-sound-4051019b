@@ -20,6 +20,10 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { supabaseServerEnv, type Caller } from "./caller.server";
 
 export type QuotaOutcome = "reserved" | "denied" | "unavailable";
+export type CardClaimId = string;
+export type CardReservation =
+  | { outcome: "reserved"; claim: CardClaimId }
+  | { outcome: "denied" | "unavailable" };
 
 export const LLM_BUCKETS = ["analysis", "story", "mood", "insight"] as const;
 export type LlmBucket = (typeof LLM_BUCKETS)[number];
@@ -68,17 +72,20 @@ async function callServiceRpc(fn: string, args: Record<string, unknown>): Promis
 export async function reserveCardQuota(
   caller: Caller,
   reservationKey: string,
-): Promise<QuotaOutcome> {
+): Promise<CardReservation> {
   const result = await callRpc(caller, "reserve_card_generation", { p_track_key: reservationKey });
-  if (result.error) return "unavailable";
-  return result.data === true ? "reserved" : "denied";
+  if (result.error) return { outcome: "unavailable" };
+  if (typeof result.data !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(result.data)) {
+    return { outcome: "denied" };
+  }
+  return { outcome: "reserved", claim: result.data };
 }
 
-/** Refund one exact claim, under the user it was reserved for. */
-export async function releaseCardQuota(userId: string, reservationKey: string): Promise<boolean> {
+/** Refund only the immutable id returned for the original reservation. */
+export async function releaseCardQuota(userId: string, claimId: CardClaimId): Promise<boolean> {
   return callServiceRpc("release_card_generation", {
     p_user_id: userId,
-    p_track_key: reservationKey,
+    p_claim_id: claimId,
   });
 }
 
