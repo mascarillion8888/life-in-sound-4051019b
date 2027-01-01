@@ -300,6 +300,12 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
                 task_state_resolver=self.task_state_resolver,
                 checkout_branch_resolver=lambda: (_ for _ in ()).throw(RuntimeError("git unavailable")),
             ),
+            ToolRegistry(
+                PolicyEngine(), self.ledger,
+                task_resolver=self.task_resolver,
+                task_state_resolver=lambda _task_id: "EXECUTING",
+                checkout_branch_resolver=lambda: "feature/security",
+            ),
         )
         for registry in cases:
             registry.register(
