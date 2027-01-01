@@ -4,11 +4,15 @@ from .ledger import LedgerCorruptionError, RunLedger
 from .models import AcceptanceCriterion, AgentTask, TaskPriority, TaskSource, TaskState
 from .policy import PolicyConfig, PolicyDecision, PolicyEngine, ToolCapability, ToolRegistry, ToolRequest, ToolResult, ToolSpec
 from .state_machine import InvalidTransitionError, allowed_transitions, validate_transition
+from .roles import CanonicalRole, PipelineResult, RolePipeline, RoleResult, RoleStatus
+from .repair import FailureKind, RepairAction, RepairController, RepairDecision, RepairFailure
 from .supervisor import DuplicateTaskError, Supervisor, TaskRecord
 
 __all__ = [
     "AcceptanceCriterion",
     "AgentTask",
+    "CanonicalRole",
+    "FailureKind",
     "DuplicateTaskError",
     "InvalidTransitionError",
     "LedgerCorruptionError",
@@ -16,6 +20,14 @@ __all__ = [
     "PolicyConfig",
     "PolicyDecision",
     "PolicyEngine",
+    "PipelineResult",
+    "RepairAction",
+    "RepairController",
+    "RepairDecision",
+    "RepairFailure",
+    "RolePipeline",
+    "RoleResult",
+    "RoleStatus",
     "Supervisor",
     "ToolCapability",
     "ToolRegistry",
