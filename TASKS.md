@@ -8,16 +8,17 @@
 
 ## P1 — Önemli (mevcut sprint içinde)
 
-- [ ] **Otonom Development Agent — A0/A1/A2a/A3/A4:** \`docs/TECH/AUTONOMOUS_DEVELOPMENT_AGENT.md\`
+- [ ] **Otonom Development Agent — A0–A6 core:** \`docs/TECH/AUTONOMOUS_DEVELOPMENT_AGENT.md\`
   mimari sözleşmesini uygula. Provider/platform bağımsız çekirdek: persistent
   Supervisor + JSONL Run Ledger, deterministic state machine, restart recovery,
   idempotency, secret redaction, default-deny tool policy, dört kanonik role
-  pipeline ve bounded self-repair controller. Ürün runtime'ına bağlama; gerçek
+  pipeline, bounded self-repair controller, dependency-aware task queue ve
+  evidence-gated verified lesson store. Ürün runtime'ına bağlama; gerçek
   GitHub/Vercel/Supabase adapter'ları, scheduled queue runner, verified lesson
   store, Production/DB write ve otomatik merge bu aşamanın dışında. Kabul:
   state/recovery, duplicate task, secret redaction, tool allowlist, Production/
   secret deny, dry-run, persistent budget, role separation, review/test gates,
-  repair max-attempt ve restart recovery testleri; Reviewer + Verifier ayrı onayı.
+  repair max-attempt/restart recovery, queue dependency/priority, lesson verification/search/supersession testleri; Reviewer + Verifier ayrı onayı.
 
 - [x] **mood inference:** `src/lib/ai/moodInference.ts` oluştur — LLM tabanlı,
   deterministik (temp 0), 9 kapalı mood setiyle sınırlı, bilinmeyende null.
