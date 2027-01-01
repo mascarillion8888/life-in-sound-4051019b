@@ -28,3 +28,7 @@ jobs:
         run: npm test
       - name: Lint
         run: npm run lint
+      - name: Production build
+        run: npm run build
+      - name: Check client bundle for server-only secrets
+        run: npm run check:bundle
