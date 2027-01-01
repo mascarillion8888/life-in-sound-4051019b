@@ -6,7 +6,7 @@ const SQL = readFileSync(
   resolve(process.cwd(), "supabase/migrations/0009_security_advisor_hardening.sql"),
   "utf8",
 );
-const FLAT = SQL.replace(/\\s+/g, " ");
+const FLAT = SQL.replace(/\s+/g, " ");
 
 describe("migration 0009 — advisor hardening without changing ownership", () => {
   it("pins both trigger functions to an empty search_path", () => {
@@ -16,7 +16,7 @@ describe("migration 0009 — advisor hardening without changing ownership", () =
 
   it("optimizes all 16 owner policies with scalar auth.uid initplans", () => {
     expect(FLAT.match(/CREATE POLICY/g)).toHaveLength(16);
-    expect(FLAT.match(/\\(SELECT auth\\.uid\\(\\)\\)/g)).toHaveLength(16);
+    expect(FLAT.match(/\(SELECT auth\.uid\(\)\)/g)).toHaveLength(16);
   });
 
   it("preserves owner predicates and update WITH CHECK guards", () => {
