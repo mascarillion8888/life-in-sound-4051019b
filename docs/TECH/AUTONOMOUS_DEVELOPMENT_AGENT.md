@@ -314,15 +314,16 @@ Kullanıcının genel otonomi talebi, ajanı güvenli ve geri alınabilir adıml
 - Kabul: sabit hata simülasyonunda ajan sonsuz döngüye girmez; restart sonrası deneme sınırı korunur; yeni kanıt/plan olmadan aynı çağrı tekrarlanmaz.
 
 ### A5 — Otonom queue runner
-- Kullanıcı onaylı görev kuyruğu, scheduled/CI event trigger ve resumable execution.
-- P0/P1 öncelik, dependency graph ve stop conditions.
-- Kabul: sıradaki güvenli görev otomatik seçilir; blocked task kuyruğu kilitlemez; her görev checkpoint üretir.
+- Persistent dependency-aware queue, P0/P1/P2 priority, blocked dependency detection ve restart recovery.
+- Scheduled/CI event trigger ve otomatik executor bağlantısı A5b entegrasyon aşamasında.
+- Kabul: sıradaki güvenli ve bağımlılıkları tamamlanmış görev seçilir; blocked task kuyruğu kilitlemez.
 
 ### A6 — Sürekli iyileştirme
-- Lesson promotion, stale knowledge detection, regression checks, cost/quality telemetry.
-- Kabul: ajan daha önce doğrulanmış çözümü yeniden kullanır; eski çözüm yeni sürümde bozulursa bunu saptar ve eski dersi superseded yapar.
+- Append-only lesson proposal, en az iki kanıt, bağımsız Reviewer + Tester doğrulaması, verified lesson search ve supersession.
+- Stale knowledge detection, regression checks ve cost/quality telemetry A6b aşamasında.
+- Kabul: yalnız doğrulanmış dersler yeniden kullanılabilir; eski ders yeni doğrulanmış çözümle superseded edilir.
 
-**Sıralama:** A0 → A1 → A2 → A3 → A4 → A5 → A6. A1–A4 çekirdekleri bu PR'da test ediliyor; A2b live adapters, A5 scheduler ve A6 verified lesson store henüz tamamlanmadı.
+**Sıralama:** A0 → A1 → A2 → A3 → A4 → A5 → A6. A1–A6 çekirdekleri bu PR'da test ediliyor; A2b live adapters, A5b scheduler/executor ve A6b telemetry/stale detection entegrasyonları sonraki aşamadır.
 
 ---
 
