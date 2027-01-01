@@ -134,7 +134,8 @@ class WorkspaceAdapter:
                 flags |= os.O_TRUNC
             fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
             try:
-                info = os.fstat(fd)\n                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise WorkspaceSecurityError("only regular files can be written")
                 view = memoryview(encoded)
                 while view:
