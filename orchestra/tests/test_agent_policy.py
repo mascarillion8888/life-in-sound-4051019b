@@ -175,7 +175,7 @@ class AgentPolicyTests(unittest.IsolatedAsyncioTestCase):
         result = await registry.invoke("task-1", self.request(arguments={"path": "orchestra/agent_runtime/policy.py"}))
         self.assertEqual(result.status, "success")
         self.assertEqual(result.data, {"status": "ok"})
-        self.assertEqual([e["event_type"] for e in self.ledger.read_events()], ["tool_started", "tool_succeeded"])
+        self.assertEqual([e["event_type"] for e in self.ledger.read_events()], ["task_created", "tool_started", "tool_succeeded"])
 
     async def test_secret_arguments_are_redacted_in_tool_audit(self) -> None:
         adapter = FakeAdapter(result="ok")
