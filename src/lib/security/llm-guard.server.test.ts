@@ -198,6 +198,23 @@ describe("dedupeLlmCall — one claim per logical request", () => {
     vi.unstubAllEnvs();
   });
 
+  it("denies new distinct work at the in-flight ceiling without evicting pending dedupe keys", async () => {
+    let settle!: (value: string) => void;
+    const gate = new Promise<string>((resolve) => (settle = resolve));
+    const run = vi.fn(() => gate);
+    const pending = Array.from({ length: 200 }, (_, index) =>
+      dedupeLlmCall(admission("user-" + index, "digest-" + index), run),
+    );
+
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(200));
+    await expect(dedupeLlmCall(admission("overflow-user", "overflow-digest"), run)).resolves.toBeNull();
+    expect(mocks.rpc).toHaveBeenCalledTimes(200);
+    expect(run).toHaveBeenCalledTimes(200);
+
+    settle("shared");
+    await expect(Promise.all(pending)).resolves.toHaveLength(200);
+  });
+
   it("clears the window after completion so a retry takes a fresh claim", async () => {
     const run = vi.fn(async () => "value");
     await dedupeLlmCall(admission(), run);
