@@ -297,6 +297,8 @@ Kullanıcının genel otonomi talebi, ajanı güvenli ve geri alınabilir adıml
 **A1 çekirdeği** bu PR'da eklendi; Python testleri ve CI doğrulaması sürüyor.
 
 ### A2 — Tool Registry + Policy Engine
+
+**Uygulama güvenlik notu (A2a):** ToolRegistry, task_id'yi yalnız Supervisor gibi güvenilir kaynaktan çözümlenen AgentTask ile eşleştirir. Modelin kendi ürettiği allowed_paths yetki kaynağı değildir. Dosya işlemleri açık path/path-list argümanı taşımak zorundadır; canonical POSIX-relative path, görev allowlist'i ve explicit exclude listesi adapter çağrısından önce doğrulanır. Mutlak yol, Windows ayıracı, NUL, "."/".." segmenti ve kapsam dışı yol reddedilir. Bu kontrol mantıksal path sınırıdır; workspace adapter'ı ayrıca gerçek filesystem root'una resolve edip symlink escape'lerini engellemelidir. Böyle bir filesystem adapter henüz entegre edilmediğinden symlink güvenliği tamamlanmış sayılmaz.
 - **A2a (çekirdek):** default-deny PolicyEngine, tool operation/capability eşlemesi, guarded ToolRegistry, dry-run, audit ledger, exact-operation grants, network host allowlist ve restart sonrası geri yüklenen harcama bütçesi.
 - **A2b (entegrasyon):** GitHub, Vercel, Supabase ve workspace adapter'ları; her tool için read/write/production/spend sınıflandırması.
 - Kabul: yasak işlem adapter çağrısından önce engellenir; main/Production, secret, destructive ve ücretli işler varsayılan olarak reddedilir; bütçe sınırı restart sonrasında da korunur; yetki hatası retry edilmez.
