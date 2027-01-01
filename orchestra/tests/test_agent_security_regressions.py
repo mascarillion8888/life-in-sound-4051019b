@@ -50,8 +50,18 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
         record = self.supervisor.tasks.get(task_id)
         return record.task if record else None
 
-    def registry(self, policy: PolicyEngine | None = None) -> ToolRegistry:
-        return ToolRegistry(policy or PolicyEngine(), self.ledger, task_resolver=self.task_resolver)
+    def task_state_resolver(self, task_id: str):
+        record = self.supervisor.tasks.get(task_id)
+        return record.state if record else None
+
+    def registry(self, policy: PolicyEngine | None = None, *, branch: str | None = "feature/security") -> ToolRegistry:
+        return ToolRegistry(
+            policy or PolicyEngine(),
+            self.ledger,
+            task_resolver=self.task_resolver,
+            task_state_resolver=self.task_state_resolver,
+            checkout_branch_resolver=lambda: branch,
+        )
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -228,6 +238,57 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(result.status, "denied")
         self.assertEqual(adapter.calls, [])
+
+    async def test_mutation_is_denied_before_execution_when_task_is_not_executing(self) -> None:
+        adapter = RecordingAdapter()
+        registry = self.registry()
+        registry.register(ToolSpec("github", {"update_file": ToolCapability.BRANCH_WRITE}), adapter)
+        result = await registry.invoke(
+            "security-task",
+            self.request(
+                operation="update_file",
+                target="branch:feature/security",
+                capability=ToolCapability.BRANCH_WRITE,
+                arguments={"path": "orchestra/agent_runtime/policy.py"},
+            ),
+        )
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(self.ledger.read_events()[-1]["event_type"], "tool_denied")
+
+    async def test_mutation_requires_verified_matching_feature_branch(self) -> None:
+        self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
+        self.supervisor.transition("security-task", __import__("orchestra.agent_runtime.models", fromlist=["TaskState"]).TaskState.PLANNING, reason="test")
+        self.supervisor.transition("security-task", __import__("orchestra.agent_runtime.models", fromlist=["TaskState"]).TaskState.EXECUTING, reason="test")
+        for branch in (None, "main", "feature/other"):
+            adapter = RecordingAdapter()
+            registry = self.registry(branch=branch)
+            registry.register(ToolSpec("github", {"update_file": ToolCapability.BRANCH_WRITE}), adapter)
+            result = await registry.invoke(
+                "security-task",
+                self.request(
+                    operation="update_file",
+                    target="branch:feature/security",
+                    capability=ToolCapability.BRANCH_WRITE,
+                    arguments={"path": "orchestra/agent_runtime/policy.py"},
+                ),
+            )
+            self.assertEqual(result.status, "denied")
+            self.assertEqual(adapter.calls, [])
+        adapter = RecordingAdapter()
+        registry = self.registry(branch="feature/security")
+        registry.register(ToolSpec("github", {"update_file": ToolCapability.BRANCH_WRITE}), adapter)
+        result = await registry.invoke(
+            "security-task",
+            self.request(
+                operation="update_file",
+                target="branch:feature/security",
+                capability=ToolCapability.BRANCH_WRITE,
+                arguments={"path": "orchestra/agent_runtime/policy.py"},
+            ),
+        )
+        self.assertEqual(result.status, "success")
+        self.assertEqual(len(adapter.calls), 1)
 
     async def test_file_operation_without_path_or_trusted_task_is_denied(self) -> None:
         adapter = RecordingAdapter()
