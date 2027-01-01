@@ -107,9 +107,13 @@ export async function releaseLlmCall(grant: LlmGrant | null): Promise<void> {
  * (and therefore the prompt) is identical. Different users never share an
  * entry — the key is user-scoped.
  *
- * `null` means "no claim" (denied, quota unreachable, or the provider path
- * threw): the caller returns its controlled fallback and no provider is
- * contacted without a claim.
+ * At the in-flight ceiling, new distinct work is denied rather than evicting a
+ * still-running entry. Eviction would let a replay of the evicted identity
+ * reserve a second durable claim and start a duplicate provider call.
+ *
+ * `null` means "no claim" (denied, quota unreachable, capacity full, or the
+ * provider path threw): the caller returns its controlled fallback and no
+ * provider is contacted without a claim.
  */
 export async function dedupeLlmCall<T>(
   admission: LlmAdmission,
@@ -118,6 +122,7 @@ export async function dedupeLlmCall<T>(
   const key = `${admission.caller.userId}:${admission.bucket}:${admission.identity}`;
   const pending = INFLIGHT.get(key);
   if (pending) return pending as Promise<T | null>;
+  if (INFLIGHT.size >= MAX_INFLIGHT) return null;
 
   const work = (async (): Promise<T | null> => {
     const reservation = await reserveLlmQuota(admission.caller, admission.bucket);
@@ -134,11 +139,6 @@ export async function dedupeLlmCall<T>(
   })();
 
   INFLIGHT.set(key, work);
-  while (INFLIGHT.size > MAX_INFLIGHT) {
-    const oldest = INFLIGHT.keys().next();
-    if (oldest.done) break;
-    INFLIGHT.delete(oldest.value);
-  }
   try {
     return await work;
   } finally {
