@@ -119,13 +119,14 @@ export async function dedupeLlmCall<T>(
   admission: LlmAdmission,
   run: (grant: LlmGrant) => Promise<T>,
 ): Promise<T | null> {
+  if (!/^[a-f0-9]{64}$/.test(admission.identity)) return null;
   const key = `${admission.caller.userId}:${admission.bucket}:${admission.identity}`;
   const pending = INFLIGHT.get(key);
   if (pending) return pending as Promise<T | null>;
   if (INFLIGHT.size >= MAX_INFLIGHT) return null;
 
   const work = (async (): Promise<T | null> => {
-    const reservation = await reserveLlmQuota(admission.caller, admission.bucket);
+    const reservation = await reserveLlmQuota(admission.caller, admission.bucket, admission.identity);
     // No durable claim, no provider call — including when the RPC is missing.
     if (reservation.outcome !== "reserved") return null;
 
