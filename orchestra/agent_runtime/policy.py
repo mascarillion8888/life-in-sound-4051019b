@@ -12,7 +12,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from .ledger import RunLedger
-from .models import AgentTask
+from .models import AgentTask, TaskState
 
 
 class ToolCapability(str, Enum):
@@ -309,7 +309,7 @@ class ToolRegistry:
             task = self.task_resolver(task_id) if self.task_resolver is not None else None
         except Exception:
             task = None
-        if task is None or task.id != task_id:
+        if not isinstance(task, AgentTask) or task.id != task_id:
             reason = "trusted task scope is unavailable"
             self.ledger.append("tool_denied", task_id, {
                 "tool": request.tool, "operation": request.operation, "reason": reason,
@@ -348,8 +348,7 @@ class ToolRegistry:
                 state = self.task_state_resolver(task_id) if self.task_state_resolver else None
             except Exception:
                 state = None
-            state_value = getattr(state, "value", state)
-            if state_value != "EXECUTING":
+            if state is not TaskState.EXECUTING:
                 reason = "task must be EXECUTING before mutation"
                 self.ledger.append("tool_denied", task_id, {
                     "tool": request.tool, "operation": request.operation, "reason": reason,
