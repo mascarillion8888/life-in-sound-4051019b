@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,27 @@ class WorkspaceAdapter:
         if not stat.S_ISDIR(os.fstat(self._root_fd).st_mode):
             os.close(self._root_fd)
             raise WorkspaceSecurityError("workspace root is not a directory")
+
+    def current_branch(self) -> str | None:
+        """Return the real symbolic Git branch for this pinned workspace, or None.
+
+        Detached HEAD, missing Git metadata, unavailable Git, and command failures
+        all fail closed. The command uses a fixed argument vector and never a shell.
+        """
+        if self._root_fd < 0:
+            return None
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(self.root), "symbolic-ref", "--quiet", "--short", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        branch = result.stdout.strip()
+        return branch or None
 
     def close(self) -> None:
         if self._root_fd >= 0:
