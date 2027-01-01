@@ -19,7 +19,7 @@ class LessonStoreTests(unittest.TestCase):
         self.assertEqual(self.store.search("prettier"), ())
         with self.assertRaises(ValueError):
             self.store.verify("task-1", "L1", reviewer_evidence="review", tester_evidence=" ")
-        self.store.verify("task-1", "L1", reviewer_evidence="review-1", tester_evidence="ci-1")
+        self.store.verify("task-1", "L1", reviewer_evidence="review-1", tester_evidence="test-1")
         self.assertEqual(self.store.search("prettier", scope="ci")[0].lesson_id, "L1")
     def test_same_evidence_cannot_satisfy_both_review_and_test(self):
         self.store.propose("task-1", lesson("L1"))
@@ -48,7 +48,7 @@ class LessonStoreTests(unittest.TestCase):
     def test_supersede_requires_verified_replacement(self):
         self.store.propose("task-1", lesson("L1"))
         self.store.propose("task-2", lesson("L2"))
-        self.store.verify("task-1", "L1", reviewer_evidence="r1", tester_evidence="t1")
+        self.store.verify("task-1", "L1", reviewer_evidence="review-1", tester_evidence="test-1")
         with self.assertRaises(ValueError):
             self.store.supersede("task-1", "L1", "L2")
 
