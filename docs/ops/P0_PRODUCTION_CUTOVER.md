@@ -27,6 +27,7 @@ Project: `jswdkpjqwcetygxgqjwm` (`ACTIVE_HEALTHY`, PostgreSQL 17.12).
 
 ## Pending settings outside this migration
 
+- The app accepts the modern server-only `SUPABASE_SECRET_KEY` first and falls back to the legacy `SUPABASE_SERVICE_ROLE_KEY`. Supabase is deprecating legacy `anon`/`service_role` keys in early 2027; create a new Secret key and add it under `SUPABASE_SECRET_KEY` in both Vercel Production and Preview before retiring any legacy key. Never disable the legacy key until both environments have been smoke-tested with the new key.
 - Leaked-password protection is an Auth project setting, not a SQL migration. Supabase documents it under Auth settings and makes it available on Pro and above. This app currently creates anonymous Auth sessions; the setting matters if password-based sign-in is enabled. It was not changed through the available project connection.
 - Backup/PITR status and project billing plan are not exposed by the connected Supabase project tools, so they remain unverified.
 - Do not restore over Production as a test. If restore capability needs validation, restore to a separate project.
