@@ -31,7 +31,7 @@ function session(id: string, isAnonymous = false) {
 
 function admission(
   userId = "user-1",
-  identity = "digest-1",
+  identity = "a".repeat(64),
   bucket: LlmBucket = "story",
 ): LlmAdmission {
   return {
@@ -116,10 +116,20 @@ describe("dedupeLlmCall — one claim per logical request", () => {
     mocks.rpc.mockReset().mockResolvedValue({ data: 17, error: null });
   });
 
+  it("rejects an invalid request digest before reserving quota", async () => {
+    const run = vi.fn(async () => "value");
+    await expect(dedupeLlmCall(admission("user-1", "not-a-hash"), run)).resolves.toBeNull();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("reserves one claim and runs the provider once", async () => {
     const run = vi.fn(async (_grant: unknown) => "value");
     await expect(dedupeLlmCall(admission(), run)).resolves.toBe("value");
-    expect(mocks.rpc).toHaveBeenCalledWith("reserve_llm_call", { p_bucket: "story" });
+    expect(mocks.rpc).toHaveBeenCalledWith("reserve_llm_call", {
+      p_bucket: "story",
+      p_request_key: "a".repeat(64),
+    });
     expect(run).toHaveBeenCalledOnce();
     expect(run.mock.calls[0][0]).toMatchObject({ claim: 17 });
   });
@@ -142,8 +152,8 @@ describe("dedupeLlmCall — one claim per logical request", () => {
   it("keeps different requests apart: one claim each", async () => {
     const run = vi.fn(async () => "value");
     await Promise.all([
-      dedupeLlmCall(admission("user-1", "digest-a"), run),
-      dedupeLlmCall(admission("user-1", "digest-b"), run),
+      dedupeLlmCall(admission("user-1", "b".repeat(64)), run),
+      dedupeLlmCall(admission("user-1", "c".repeat(64)), run),
     ]);
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledTimes(2);
@@ -203,12 +213,12 @@ describe("dedupeLlmCall — one claim per logical request", () => {
     const gate = new Promise<string>((resolve) => (settle = resolve));
     const run = vi.fn(() => gate);
     const pending = Array.from({ length: 200 }, (_, index) =>
-      dedupeLlmCall(admission("user-" + index, "digest-" + index), run),
+      dedupeLlmCall(admission("user-" + index, index.toString(16).padStart(64, "0")), run),
     );
 
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(200));
     await expect(
-      dedupeLlmCall(admission("overflow-user", "overflow-digest"), run),
+      dedupeLlmCall(admission("overflow-user", "f".repeat(64)), run),
     ).resolves.toBeNull();
     expect(mocks.rpc).toHaveBeenCalledTimes(200);
     expect(run).toHaveBeenCalledTimes(200);
