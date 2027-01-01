@@ -10,6 +10,7 @@ from orchestra.agent_runtime import (
     AcceptanceCriterion, AgentTask, RunLedger, Supervisor,
     TaskPriority, TaskSource,
 )
+from orchestra.agent_runtime.models import TaskState
 from orchestra.agent_runtime.policy import (
     PolicyConfig,
     PolicyEngine,
