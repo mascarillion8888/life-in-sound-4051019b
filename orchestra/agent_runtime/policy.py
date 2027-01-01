@@ -286,7 +286,10 @@ class ToolRegistry:
             "write_file", "update_file", "create_file", "delete_file",
             "commit", "push", "create_branch", "update_branch",
         }
-        is_mutation = request.operation in mutating_operations
+        is_mutation = (
+            request.operation in mutating_operations
+            or request.capability is ToolCapability.BRANCH_WRITE
+        )
         if is_mutation and request.capability is not ToolCapability.BRANCH_WRITE:
             reason = "mutating operation requires branch_write capability"
             self.ledger.append("tool_denied", task_id, {
