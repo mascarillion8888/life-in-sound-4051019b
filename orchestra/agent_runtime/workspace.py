@@ -127,9 +127,11 @@ class WorkspaceAdapter:
             encoded = content.encode("utf-8")
             if len(encoded) > self.MAX_FILE_BYTES:
                 raise WorkspaceSecurityError("content exceeds workspace size limit")
-            flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
+            flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             if request.operation == "create_file":
-                flags |= os.O_EXCL
+                flags |= os.O_CREAT | os.O_EXCL
+            elif request.operation == "write_file":
+                flags |= os.O_CREAT | os.O_TRUNC
             else:
                 flags |= os.O_TRUNC
             fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
