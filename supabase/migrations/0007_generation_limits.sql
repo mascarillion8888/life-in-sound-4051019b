@@ -20,7 +20,7 @@ CREATE OR REPLACE FUNCTION public.reserve_card_generation(p_track_key text)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_user_id uuid := auth.uid();
