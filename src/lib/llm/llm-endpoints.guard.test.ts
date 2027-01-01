@@ -103,6 +103,7 @@ describe("LLM endpoints — authorization gate", () => {
     expect(quota.reserve).toHaveBeenCalledWith(
       expect.objectContaining({ userId: USER_ID }),
       "story",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
     );
     expect(providers.runRole).toHaveBeenCalledOnce();
   });
@@ -161,6 +162,7 @@ describe("LLM endpoints — authorization gate", () => {
     expect(quota.reserve).toHaveBeenCalledWith(
       expect.objectContaining({ userId: USER_ID }),
       "analysis",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
     );
     expect(providers.callOpenRouter).toHaveBeenCalledOnce();
   });
@@ -196,6 +198,7 @@ describe("LLM endpoints — authorization gate", () => {
     expect(quota.reserve).toHaveBeenCalledWith(
       expect.objectContaining({ userId: USER_ID }),
       "insight",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
     );
   });
 
@@ -217,6 +220,7 @@ describe("LLM endpoints — authorization gate", () => {
     expect(quota.reserve).toHaveBeenCalledWith(
       expect.objectContaining({ userId: USER_ID }),
       "mood",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
     );
   });
 
