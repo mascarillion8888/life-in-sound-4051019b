@@ -70,7 +70,9 @@ describe("migration 0008 — refund RPCs are server-only", () => {
   });
 
   it("hands the caller the claim id so a refund can name it", () => {
-    expect(FLAT).toContain("FUNCTION public.reserve_llm_call(p_bucket text, p_request_key text) RETURNS bigint");
+    expect(FLAT).toContain(
+      "FUNCTION public.reserve_llm_call(p_bucket text, p_request_key text) RETURNS bigint",
+    );
     expect(functionBody("reserve_llm_call")).toContain("RETURNING id INTO v_claim_id");
   });
 
