@@ -19,6 +19,7 @@ _SENSITIVE_KEY_PARTS = (
     "private_key",
     "privatekey",
     "client_secret",
+    "service_role",
 )
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+"),
