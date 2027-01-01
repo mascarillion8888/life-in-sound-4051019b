@@ -227,12 +227,15 @@ describe("dedupeLlmCall — one claim per logical request", () => {
     await expect(Promise.all(pending)).resolves.toHaveLength(200);
   });
 
-  it("clears the window after completion so a retry takes a fresh claim", async () => {
+  it("clears the in-flight window but durable idempotency denies a replay", async () => {
+    mocks.rpc
+      .mockResolvedValueOnce({ data: 17, error: null })
+      .mockResolvedValueOnce({ data: null, error: null });
     const run = vi.fn(async () => "value");
-    await dedupeLlmCall(admission(), run);
-    await dedupeLlmCall(admission(), run);
+    await expect(dedupeLlmCall(admission(), run)).resolves.toBe("value");
+    await expect(dedupeLlmCall(admission(), run)).resolves.toBeNull();
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledOnce();
   });
 });
 
