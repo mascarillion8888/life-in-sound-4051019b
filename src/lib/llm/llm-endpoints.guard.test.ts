@@ -127,6 +127,16 @@ describe("LLM endpoints — authorization gate", () => {
     expect(prompt).not.toContain("Song 12");
   });
 
+  it("story: rejects an oversized profile prompt before reserving quota", async () => {
+    signIn();
+    const oversized = { ...profile, title: "x".repeat(20_000) };
+    await expect(runStory({ profile: oversized, songs, accessToken: TOKEN })).resolves.toEqual({
+      story: null,
+    });
+    expect(quota.reserve).not.toHaveBeenCalled();
+    expect(providers.runRole).not.toHaveBeenCalled();
+  });
+
   it("story: concurrent identical requests share one claim and one provider call", async () => {
     signIn();
     let settle!: (value: string) => void;
@@ -165,6 +175,16 @@ describe("LLM endpoints — authorization gate", () => {
       expect.stringMatching(/^[a-f0-9]{64}$/),
     );
     expect(providers.callOpenRouter).toHaveBeenCalledOnce();
+  });
+
+  it("analysis: rejects an oversized profile prompt before reserving quota", async () => {
+    signIn();
+    const oversized = { ...profile, title: "x".repeat(20_000) };
+    await expect(
+      runPoeticAnalysis({ profile: oversized, songs, accessToken: TOKEN }),
+    ).resolves.toEqual({ analysis: null });
+    expect(quota.reserve).not.toHaveBeenCalled();
+    expect(providers.callOpenRouter).not.toHaveBeenCalled();
   });
 
   it("analysis: refunds the claim when the provider answers nothing", async () => {
