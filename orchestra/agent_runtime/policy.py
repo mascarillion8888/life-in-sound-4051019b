@@ -275,7 +275,10 @@ class ToolRegistry:
             )
             return ToolResult("denied", reason=reason)
 
-        task = self.task_resolver(task_id) if self.task_resolver is not None else None
+        try:
+            task = self.task_resolver(task_id) if self.task_resolver is not None else None
+        except Exception:
+            task = None
         if task is None or task.id != task_id:
             reason = "trusted task scope is unavailable"
             self.ledger.append("tool_denied", task_id, {
@@ -288,16 +291,33 @@ class ToolRegistry:
         }
         is_mutation = (
             request.operation in mutating_operations
-            or request.capability is ToolCapability.BRANCH_WRITE
+            or request.capability in {
+                ToolCapability.BRANCH_WRITE,
+                ToolCapability.PREVIEW_WRITE,
+                ToolCapability.PRODUCTION_WRITE,
+                ToolCapability.SECRET_WRITE,
+                ToolCapability.DESTRUCTIVE,
+                ToolCapability.SPENDING,
+            }
         )
-        if is_mutation and request.capability is not ToolCapability.BRANCH_WRITE:
-            reason = "mutating operation requires branch_write capability"
+        if is_mutation and request.capability not in {
+            ToolCapability.BRANCH_WRITE,
+            ToolCapability.PREVIEW_WRITE,
+            ToolCapability.PRODUCTION_WRITE,
+            ToolCapability.SECRET_WRITE,
+            ToolCapability.DESTRUCTIVE,
+            ToolCapability.SPENDING,
+        }:
+            reason = "mutating operation requires a write capability"
             self.ledger.append("tool_denied", task_id, {
                 "tool": request.tool, "operation": request.operation, "reason": reason,
             })
             return ToolResult("denied", reason=reason)
         if is_mutation:
-            state = self.task_state_resolver(task_id) if self.task_state_resolver else None
+            try:
+                state = self.task_state_resolver(task_id) if self.task_state_resolver else None
+            except Exception:
+                state = None
             state_value = getattr(state, "value", state)
             if state_value != "EXECUTING":
                 reason = "task must be EXECUTING before mutation"
@@ -305,8 +325,12 @@ class ToolRegistry:
                     "tool": request.tool, "operation": request.operation, "reason": reason,
                 })
                 return ToolResult("denied", reason=reason)
+        if request.capability is ToolCapability.BRANCH_WRITE:
+            try:
+                actual_branch = self.checkout_branch_resolver() if self.checkout_branch_resolver else None
+            except Exception:
+                actual_branch = None
             expected_branch = task.baseline_branch
-            actual_branch = self.checkout_branch_resolver() if self.checkout_branch_resolver else None
             if (
                 not actual_branch
                 or actual_branch == "main"
