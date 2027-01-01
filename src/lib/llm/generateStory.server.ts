@@ -27,6 +27,7 @@ import { authorizeLlmCall, dedupeLlmCall, releaseLlmCall } from "@/lib/security/
 /** The journey is eight songs; anything past this is not a real request. */
 const MAX_SONGS = 12;
 const MAX_SONG_TITLE_CHARS = 200;
+const MAX_PROMPT_CHARS = 12_000;
 const STORY_TIMEOUT_MS = 20_000;
 
 export type GenerateStoryInput = {
@@ -64,6 +65,8 @@ export async function runStory(data: GenerateStoryInput): Promise<GenerateStoryO
   if (!profile || songs.length === 0) return { story: null };
 
   const prompt = buildLifeStoryPrompt({ profile, songs });
+  if (prompt.length > MAX_PROMPT_CHARS) return { story: null };
+
   const admission = await authorizeLlmCall(data.accessToken, "story", prompt);
   if (!admission) return { story: null };
 
