@@ -1,5 +1,5 @@
 -- Security advisor remediation for the existing owner-scoped app tables.
--- Keeps the existing PUBLIC policy role and ownership semantics unchanged.
+-- Scopes owner policies to authenticated sessions while preserving user ownership.
 -- auth.uid() is evaluated once per statement via an initplan, not per row.
 -- Trigger functions use an empty search_path and schema-qualified builtins.
 BEGIN;
