@@ -203,6 +203,36 @@ class ToolRegistry:
         self.checkout_branch_resolver = checkout_branch_resolver
         self._adapters: dict[str, tuple[ToolSpec, ToolAdapter]] = {}
 
+    @classmethod
+    def for_workspace(
+        cls,
+        policy: PolicyEngine,
+        ledger: RunLedger,
+        *,
+        supervisor: Any,
+        workspace: Any,
+    ) -> "ToolRegistry":
+        """Bind authorization to trusted Supervisor state and one pinned workspace.
+
+        The supplied objects are runtime-owned dependencies, never model input.
+        This factory avoids accidentally wiring caller-provided task state or a
+        branch string into mutation authorization.
+        """
+        def task_record(task_id: str) -> Any:
+            return supervisor.tasks.get(task_id)
+
+        return cls(
+            policy,
+            ledger,
+            task_resolver=lambda task_id: (
+                record.task if (record := task_record(task_id)) is not None else None
+            ),
+            task_state_resolver=lambda task_id: (
+                record.state if (record := task_record(task_id)) is not None else None
+            ),
+            checkout_branch_resolver=workspace.current_branch,
+        )
+
     def register(self, spec: ToolSpec, adapter: ToolAdapter) -> None:
         if spec.name in self._adapters:
             raise ValueError(f"tool already registered: {spec.name}")
