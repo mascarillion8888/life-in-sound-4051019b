@@ -28,14 +28,14 @@ class LessonStoreTests(unittest.TestCase):
 
     def test_restart_restores_verified_lessons(self):
         self.store.propose("task-1", lesson("L1"))
-        self.store.verify("task-1", "L1", reviewer_evidence="review", tester_evidence="ci")
+        self.store.verify("task-1", "L1", reviewer_evidence="review-1", tester_evidence="test-1")
         recovered = LessonStore(RunLedger(self.path))
         self.assertEqual(recovered.search("formatter mismatch")[0].lesson_id, "L1")
     def test_supersede_hides_old_lesson(self):
         self.store.propose("task-1", lesson("L1"))
         self.store.propose("task-2", lesson("L2", "pin prettier version"))
-        self.store.verify("task-1", "L1", reviewer_evidence="r1", tester_evidence="t1")
-        self.store.verify("task-2", "L2", reviewer_evidence="r2", tester_evidence="t2")
+        self.store.verify("task-1", "L1", reviewer_evidence="review-1", tester_evidence="test-1")
+        self.store.verify("task-2", "L2", reviewer_evidence="review-1", tester_evidence="test-1")
         self.store.supersede("task-2", "L1", "L2")
         self.assertEqual([x.lesson_id for x in self.store.search("prettier")], ["L2"])
     def test_proposal_requires_two_distinct_evidence_refs(self):
