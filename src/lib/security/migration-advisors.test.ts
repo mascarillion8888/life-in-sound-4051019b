@@ -37,7 +37,7 @@ describe("migration 0009 — advisor hardening without changing ownership", () =
   it("preserves owner predicates and update WITH CHECK guards", () => {
     expect(FLAT.match(/= user_id/g)).toHaveLength(20);
     expect(FLAT.match(/WITH CHECK/g)).toHaveLength(10);
-    expect(FLAT.match(/TO authenticated/g)).toHaveLength(20);
+    expect(FLAT.match(/CREATE POLICY[^;]*? TO authenticated/g)).toHaveLength(20);
     expect(FLAT).not.toMatch(/TO public|TO anon/);
     expect(FLAT.match(/REVOKE ALL ON TABLE public\./g)).toHaveLength(4);
     expect(FLAT.match(/FROM anon, authenticated/g)).toHaveLength(4);
