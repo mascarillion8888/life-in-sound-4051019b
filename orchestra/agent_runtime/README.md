@@ -10,7 +10,10 @@ provider calls.
   lesson events while preserving task state.
 - **A2a:** default-deny tool policy, operation/capability registry, branch-only
   writes, exact Production/secret/destructive grants, network host allowlist,
-  dry-run and persistent spending-budget reservations.
+  dry-run and persistent spending-budget reservations. Every branch-write capability
+  additionally requires a trusted `EXECUTING` task state and a real Git branch
+  identity read from the pinned `WorkspaceAdapter`; absent/detached/mismatched
+  checkout identity is denied before the tool adapter is invoked.
 - **A3:** four distinct canonical roles (Architecture, Coding, Review, Testing).
   Review and Testing must explicitly approve; a blocked review prevents testing.
 - **A4:** bounded self-repair. Permission, credential and quota failures block
@@ -29,4 +32,8 @@ python -m compileall -q orchestra/agent_runtime orchestra/tests
 ```
 
 A2b live GitHub/Vercel/Supabase adapters and a scheduled runtime remain separate
-integration work. No provider or production action is enabled by these core modules.
+integration work. A registry integrating branch mutations must supply trusted
+resolvers from `Supervisor` (`task_resolver` and `task_state_resolver`) and bind
+`checkout_branch_resolver` to the pinned workspace, e.g.
+`checkout_branch_resolver=workspace.current_branch`. Do not pass model-supplied
+state or branch values to these resolvers. No provider or production action is enabled by these core modules.
