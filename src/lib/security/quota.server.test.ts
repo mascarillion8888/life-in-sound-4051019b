@@ -22,6 +22,8 @@ import {
   reserveLlmQuota,
 } from "./quota.server";
 
+const REQUEST_KEY = "a".repeat(64);
+
 function caller(): Caller {
   return {
     userId: "user-1",
@@ -64,15 +66,26 @@ describe("quota.server — reserve runs as the caller", () => {
 
   it("returns the claim id for an LLM reservation", async () => {
     mocks.callerRpc.mockResolvedValue({ data: 42, error: null });
-    await expect(reserveLlmQuota(caller(), "analysis")).resolves.toEqual({
+    await expect(reserveLlmQuota(caller(), "analysis", REQUEST_KEY)).resolves.toEqual({
       outcome: "reserved",
       claim: 42,
     });
+    expect(mocks.callerRpc).toHaveBeenCalledWith("reserve_llm_call", {
+      p_bucket: "analysis",
+      p_request_key: REQUEST_KEY,
+    });
+  });
+
+  it("rejects a non-hash request key before calling the RPC", async () => {
+    await expect(reserveLlmQuota(caller(), "analysis", "raw prompt")).resolves.toEqual({
+      outcome: "denied",
+    });
+    expect(mocks.callerRpc).not.toHaveBeenCalled();
   });
 
   it("treats a NULL claim (bucket full) as `denied`, not as a grant", async () => {
     mocks.callerRpc.mockResolvedValue({ data: null, error: null });
-    await expect(reserveLlmQuota(caller(), "analysis")).resolves.toEqual({ outcome: "denied" });
+    await expect(reserveLlmQuota(caller(), "analysis", REQUEST_KEY)).resolves.toEqual({ outcome: "denied" });
   });
 });
 
