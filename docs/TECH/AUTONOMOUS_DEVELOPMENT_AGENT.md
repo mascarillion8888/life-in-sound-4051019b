@@ -302,14 +302,16 @@ Kullanıcının genel otonomi talebi, ajanı güvenli ve geri alınabilir adıml
 - Kabul: yasak işlem adapter çağrısından önce engellenir; main/Production, secret, destructive ve ücretli işler varsayılan olarak reddedilir; bütçe sınırı restart sonrasında da korunur; yetki hatası retry edilmez.
 
 ### A3 — Role pipeline
-- Planner → Researcher → Coder/Operator → Reviewer → Tester → Verifier → Knowledge Curator.
-- Rol çıktıları JSON schema ile doğrulanır.
-- Kabul: coder kendi işini onaylayamaz; test/review ayrıdır; kanıt yoksa task DONE olamaz.
+- Dört kanonik rol: Architecture → Coding → Review → Testing. Planner/Researcher uzmanlıkları Architecture içinde; Tester/Verifier Testing içinde kalır.
+- Typed RoleResult sözleşmesi, role-specific evidence ve audit ledger.
+- Coding, Review ve Testing ayrı agent instance'larıdır; Review/Testing açık onay vermeden pipeline tamamlanmaz.
+- Kabul: coder kendi işini onaylayamaz; blocked review testing'i durdurur; kanıt yoksa task DONE olamaz.
 
 ### A4 — Bounded self-repair
-- Failure fingerprint, root-cause triage, max-3 repair.
-- Aynı hata/aynı argüman tekrarını engelle.
-- Kabul: sabit hata simülasyonunda ajan sonsuz döngüye girmez; yeni kanıt yoksa tekrar çağrı yapmaz; başarıda sonraki göreve geçer.
+- Failure fingerprint, evidence digest, approach id ve kalıcı max-3 repair geçmişi.
+- Aynı kanıt + aynı başarısız yaklaşım tekrar edilemez.
+- Permission, credential ve quota hataları otomatik retry edilmez; dış müdahale için BLOCKED kalır.
+- Kabul: sabit hata simülasyonunda ajan sonsuz döngüye girmez; restart sonrası deneme sınırı korunur; yeni kanıt/plan olmadan aynı çağrı tekrarlanmaz.
 
 ### A5 — Otonom queue runner
 - Kullanıcı onaylı görev kuyruğu, scheduled/CI event trigger ve resumable execution.
@@ -320,7 +322,7 @@ Kullanıcının genel otonomi talebi, ajanı güvenli ve geri alınabilir adıml
 - Lesson promotion, stale knowledge detection, regression checks, cost/quality telemetry.
 - Kabul: ajan daha önce doğrulanmış çözümü yeniden kullanır; eski çözüm yeni sürümde bozulursa bunu saptar ve eski dersi superseded yapar.
 
-**Sıralama:** A0 → A1 → A2 → A3 → A4 → A5 → A6. A1/A2 olmadan gerçek otonom loop açılmaz.
+**Sıralama:** A0 → A1 → A2 → A3 → A4 → A5 → A6. A1–A4 çekirdekleri bu PR'da test ediliyor; A2b live adapters, A5 scheduler ve A6 verified lesson store henüz tamamlanmadı.
 
 ---
 
