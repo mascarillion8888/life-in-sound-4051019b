@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from orchestra.agent_runtime import (
     TaskPriority, TaskSource,
 )
 from orchestra.agent_runtime.models import TaskState
+from orchestra.agent_runtime.workspace import WorkspaceAdapter
 from orchestra.agent_runtime.policy import (
     PolicyConfig,
     PolicyEngine,
@@ -314,6 +316,40 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(result.status, "denied")
         self.assertEqual(adapter.calls, [])
+
+    async def test_workspace_factory_binds_supervisor_and_real_checkout(self) -> None:
+        self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
+        self.supervisor.transition("security-task", TaskState.PLANNING, reason="test")
+        self.supervisor.transition("security-task", TaskState.EXECUTING, reason="test")
+        checkout = Path(self.temp.name) / "feature-checkout"
+        checkout.mkdir()
+        subprocess.run(
+            ["git", "init", "--quiet", "--initial-branch=feature/security", str(checkout)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        with WorkspaceAdapter(checkout) as workspace:
+            registry = ToolRegistry.for_workspace(
+                PolicyEngine(), self.ledger,
+                supervisor=self.supervisor, workspace=workspace,
+            )
+            adapter = RecordingAdapter()
+            registry.register(
+                ToolSpec("github", {"update_file": ToolCapability.BRANCH_WRITE}),
+                adapter,
+            )
+            result = await registry.invoke(
+                "security-task",
+                self.request(
+                    operation="update_file",
+                    target="branch:feature/security",
+                    capability=ToolCapability.BRANCH_WRITE,
+                    arguments={"path": "orchestra/agent_runtime/policy.py"},
+                ),
+            )
+            self.assertEqual(result.status, "success")
+            self.assertEqual(len(adapter.calls), 1)
 
     async def test_non_branch_write_capabilities_also_require_executing_task(self) -> None:
         self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
