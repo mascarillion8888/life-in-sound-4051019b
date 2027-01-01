@@ -206,7 +206,7 @@ class ToolRegistry:
 
     @staticmethod
     def _normalize_scoped_path(value: str) -> str | None:
-        if not value or "\\x00" in value or "\\\\" in value or value.startswith("/"):
+        if not value or chr(0) in value or chr(92) in value or value.startswith("/"):
             return None
         if re.match(r"^[A-Za-z]:", value):
             return None
