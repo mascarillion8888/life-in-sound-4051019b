@@ -94,7 +94,7 @@ describe("migration 0008 — refund RPCs are server-only", () => {
 });
 ");
     expect(reserve).toContain("ON CONFLICT (user_id, bucket, request_key) DO NOTHING");
-    expect(reserve).toContain("IF v_claim_id IS NULL THEN RETURN NULL");
+    expect(reserve.replace(/\\s+/g, " ")).toContain("IF v_claim_id IS NULL THEN RETURN NULL;");
   });
 
   it("keeps quota state unreadable and reserves self-service to the caller's own row", () => {
