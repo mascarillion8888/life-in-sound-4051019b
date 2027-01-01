@@ -62,6 +62,9 @@ class LessonStore:
             raise KeyError(lesson_id)
         if not reviewer_evidence.strip() or not tester_evidence.strip() or reviewer_evidence.strip() == tester_evidence.strip():
             raise ValueError("distinct reviewer and tester evidence are required")
+        lesson = self._lessons[lesson_id]
+        if reviewer_evidence not in lesson.evidence_refs or tester_evidence not in lesson.evidence_refs:
+            raise ValueError("reviewer and tester evidence must reference the lesson recorded evidence")
         if lesson_id not in self._verified:
             self.ledger.append("lesson_verified", task_id, {
                 "lesson_id": lesson_id, "reviewer_evidence": reviewer_evidence, "tester_evidence": tester_evidence,
