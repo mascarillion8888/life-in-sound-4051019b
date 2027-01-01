@@ -207,7 +207,9 @@ describe("dedupeLlmCall — one claim per logical request", () => {
     );
 
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(200));
-    await expect(dedupeLlmCall(admission("overflow-user", "overflow-digest"), run)).resolves.toBeNull();
+    await expect(
+      dedupeLlmCall(admission("overflow-user", "overflow-digest"), run),
+    ).resolves.toBeNull();
     expect(mocks.rpc).toHaveBeenCalledTimes(200);
     expect(run).toHaveBeenCalledTimes(200);
 
