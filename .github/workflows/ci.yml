@@ -25,7 +25,7 @@ jobs:
       - name: Report dependency audit (non-blocking)
         run: |
           npm audit --json > /tmp/npm-audit.json || true
-          node -e 'const a=require("/tmp/npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities ?? {})) console.log(`${v.severity}: ${name}; direct=${v.isDirect}; fix=${JSON.stringify(v.fixAvailable)}`); console.log("audit totals:", JSON.stringify(a.metadata?.vulnerabilities ?? {}))'
+          node -e 'try { const a=require("/tmp/npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities ?? {})) console.log(v.severity + ": " + name + "; direct=" + v.isDirect + "; fix=" + JSON.stringify(v.fixAvailable)); console.log("audit totals: " + JSON.stringify(a.metadata?.vulnerabilities ?? {})); } catch (e) { console.log("audit report unavailable: " + e.message); }'
       - name: Typecheck
         run: npm run typecheck
       - name: Unit tests
