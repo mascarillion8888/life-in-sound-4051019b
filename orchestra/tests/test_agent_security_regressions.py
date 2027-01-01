@@ -168,7 +168,7 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_service_role_and_provider_tokens_never_enter_ledger(self) -> None:
         adapter = RecordingAdapter()
-        registry = ToolRegistry(PolicyEngine(), self.ledger)
+        registry = self.registry()
         registry.register(
             ToolSpec("github", {"read_file": ToolCapability.READ}),
             adapter,
