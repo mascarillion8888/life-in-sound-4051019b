@@ -40,6 +40,7 @@ describe("migration 0009 — advisor hardening without changing ownership", () =
     expect(FLAT.match(/TO authenticated/g)).toHaveLength(20);
     expect(FLAT).not.toMatch(/TO public|TO anon/);
     expect(FLAT.match(/REVOKE ALL ON TABLE public\./g)).toHaveLength(4);
+    expect(FLAT.match(/FROM anon, authenticated/g)).toHaveLength(4);
     expect(FLAT.match(/GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public\./g)).toHaveLength(4);
   });
 });
