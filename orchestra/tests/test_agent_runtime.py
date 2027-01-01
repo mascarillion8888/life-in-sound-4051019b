@@ -117,16 +117,19 @@ class AgentRuntimeTests(unittest.TestCase):
             "task-1",
             {
                 "api_key": "gsk_1234567890abcdefghijklmnop",
+                "service_role_key": "legacy-service-role-secret-placeholder",
                 "message": "request Authorization: Bearer abc.def.ghi failed",
                 "nested": [{"access_token": "never-store-this"}],
             },
         )
         raw = self.ledger_path.read_text(encoding="utf-8")
         self.assertNotIn("gsk_1234567890", raw)
+        self.assertNotIn("legacy-service-role-secret-placeholder", raw)
         self.assertNotIn("abc.def.ghi", raw)
         self.assertNotIn("never-store-this", raw)
         event = self.ledger.read_events()[0]
         self.assertEqual(event["payload"]["api_key"], "[REDACTED]")
+        self.assertEqual(event["payload"]["service_role_key"], "[REDACTED]")
 
     def test_incomplete_final_record_is_truncated_on_recovery(self) -> None:
         self.supervisor.create_task(make_task())
