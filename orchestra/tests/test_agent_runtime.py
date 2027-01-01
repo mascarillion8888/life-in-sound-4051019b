@@ -88,6 +88,19 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(recovered.tasks["task-1"].state, TaskState.PLANNING)
         self.assertEqual(recovered.tasks["task-1"].task.baseline_sha, "abc123")
 
+    def test_recovery_skips_known_tool_role_and_repair_events(self) -> None:
+        self.supervisor.create_task(make_task())
+        self.supervisor.transition("task-1", TaskState.PREFLIGHT, reason="preflight")
+        self.ledger.append("tool_started", "task-1", {"tool": "github"})
+        self.ledger.append("role_finished", "task-1", {"role": "review", "status": "succeeded"})
+        self.ledger.append(
+            "repair_attempt",
+            "task-1",
+            {"fingerprint": "lint", "evidence_digest": "e1", "approach_id": "patch"},
+        )
+        recovered = Supervisor.recover(RunLedger(self.ledger_path))
+        self.assertEqual(recovered.tasks["task-1"].state, TaskState.PREFLIGHT)
+
     def test_transition_recovery_detects_corrupt_source_state(self) -> None:
         self.supervisor.create_task(make_task())
         self.ledger.append(
