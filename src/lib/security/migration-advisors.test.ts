@@ -13,7 +13,7 @@ const QUOTA_SQL = [
   "0008_generation_guard.sql",
 ].map((file) =>
   readFileSync(resolve(process.cwd(), "supabase/migrations", file), "utf8"),
-).join("\\n").replace(/\\s+/g, " ");
+).join("\n").replace(/\s+/g, " ");
 
 describe("quota RPC search_path hardening", () => {
   it("pins every SECURITY DEFINER quota RPC to an empty search_path", () => {
