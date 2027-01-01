@@ -192,11 +192,15 @@ class ToolRegistry:
         ledger: RunLedger,
         *,
         task_resolver: Callable[[str], AgentTask | None] | None = None,
+        task_state_resolver: Callable[[str], Any | None] | None = None,
+        checkout_branch_resolver: Callable[[], str | None] | None = None,
     ) -> None:
         self.policy = policy
         self.ledger = ledger
-        # Resolver must read trusted task records (normally Supervisor), never model output.
+        # Resolvers must read trusted runtime state, never model output.
         self.task_resolver = task_resolver
+        self.task_state_resolver = task_state_resolver
+        self.checkout_branch_resolver = checkout_branch_resolver
         self._adapters: dict[str, tuple[ToolSpec, ToolAdapter]] = {}
 
     def register(self, spec: ToolSpec, adapter: ToolAdapter) -> None:
@@ -278,6 +282,40 @@ class ToolRegistry:
                 "tool": request.tool, "operation": request.operation, "reason": reason,
             })
             return ToolResult("denied", reason=reason)
+        mutating_operations = {
+            "write_file", "update_file", "create_file", "delete_file",
+            "commit", "push", "create_branch", "update_branch",
+        }
+        is_mutation = request.operation in mutating_operations
+        if is_mutation and request.capability is not ToolCapability.BRANCH_WRITE:
+            reason = "mutating operation requires branch_write capability"
+            self.ledger.append("tool_denied", task_id, {
+                "tool": request.tool, "operation": request.operation, "reason": reason,
+            })
+            return ToolResult("denied", reason=reason)
+        if is_mutation:
+            state = self.task_state_resolver(task_id) if self.task_state_resolver else None
+            state_value = getattr(state, "value", state)
+            if state_value != "EXECUTING":
+                reason = "task must be EXECUTING before mutation"
+                self.ledger.append("tool_denied", task_id, {
+                    "tool": request.tool, "operation": request.operation, "reason": reason,
+                })
+                return ToolResult("denied", reason=reason)
+            expected_branch = task.baseline_branch
+            actual_branch = self.checkout_branch_resolver() if self.checkout_branch_resolver else None
+            if (
+                not actual_branch
+                or actual_branch == "main"
+                or actual_branch != expected_branch
+                or request.target != f"branch:{expected_branch}"
+            ):
+                reason = "trusted checkout branch does not match the task feature branch"
+                self.ledger.append("tool_denied", task_id, {
+                    "tool": request.tool, "operation": request.operation, "reason": reason,
+                })
+                return ToolResult("denied", reason=reason)
+
         paths, path_error = self._request_paths(request)
         if path_error:
             self.ledger.append("tool_denied", task_id, {
