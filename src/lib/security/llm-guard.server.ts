@@ -128,7 +128,11 @@ export async function dedupeLlmCall<T>(
   if (INFLIGHT.size >= MAX_INFLIGHT) return null;
 
   const work = (async (): Promise<T | null> => {
-    const reservation = await reserveLlmQuota(admission.caller, admission.bucket, admission.identity);
+    const reservation = await reserveLlmQuota(
+      admission.caller,
+      admission.bucket,
+      admission.identity,
+    );
     // No durable claim, no provider call — including when the RPC is missing.
     if (reservation.outcome !== "reserved") return null;
 
