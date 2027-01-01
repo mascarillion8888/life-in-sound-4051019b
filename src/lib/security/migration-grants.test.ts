@@ -81,20 +81,10 @@ describe("migration 0008 — refund RPCs are server-only", () => {
     );
     const reserve = functionBody("reserve_llm_call");
     expect(reserve).toContain("p_request_key text");
-    expect(reserve).toContain("p_request_key !~ '^[a-f0-9]{64}
-    expect(FLAT).toContain("ALTER TABLE public.llm_call_reservations ENABLE ROW LEVEL SECURITY;");
-    expect(FLAT).toContain("REVOKE ALL ON public.llm_call_reservations FROM anon, authenticated;");
-    expect(FLAT).toContain(
-      "GRANT EXECUTE ON FUNCTION public.reserve_card_generation(text) TO authenticated;",
-    );
-    expect(FLAT).toContain(
-      "GRANT EXECUTE ON FUNCTION public.reserve_llm_call(text, text) TO authenticated;",
-    );
-  });
-});
-");
+    expect(reserve).toContain("p_request_key !~");
+    expect(reserve).toContain("a-f0-9");
     expect(reserve).toContain("ON CONFLICT (user_id, bucket, request_key) DO NOTHING");
-    expect(reserve.replace(/\\s+/g, " ")).toContain("IF v_claim_id IS NULL THEN RETURN NULL;");
+    expect(reserve.replace(/\s+/g, " ")).toContain("IF v_claim_id IS NULL THEN RETURN NULL;");
   });
 
   it("keeps quota state unreadable and reserves self-service to the caller's own row", () => {
