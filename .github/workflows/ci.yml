@@ -20,6 +20,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install dependencies
         run: npm ci --ignore-scripts
       - name: Typecheck
@@ -28,3 +32,7 @@ jobs:
         run: npm test
       - name: Lint
         run: npm run lint
+      - name: Agent runtime tests
+        run: python -m unittest discover -s orchestra/tests -v
+      - name: Agent runtime compile check
+        run: python -m compileall -q orchestra/agent_runtime orchestra/tests
