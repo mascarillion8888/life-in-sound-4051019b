@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,20 @@ class WorkspaceAdapterTests(unittest.IsolatedAsyncioTestCase):
             tool="workspace", operation=operation, target="workspace:test",
             capability=ToolCapability.READ, arguments={"path": path, **arguments},
         )
+
+    def test_reports_actual_git_branch_for_pinned_workspace(self):
+        checkout = Path(self.temp.name) / "git-checkout"
+        subprocess.run(
+            ["git", "init", "--quiet", "--initial-branch=feat/verified", str(checkout)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        with WorkspaceAdapter(checkout) as workspace:
+            self.assertEqual(workspace.current_branch(), "feat/verified")
+
+    def test_git_identity_fails_closed_for_non_git_workspace(self):
+        self.assertIsNone(self.adapter.current_branch())
 
     async def test_reads_and_lists_workspace_files(self):
         self.assertEqual(await self.adapter.execute(self.request("read_file", "safe/hello.txt")), "hello")
