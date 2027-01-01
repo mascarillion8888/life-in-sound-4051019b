@@ -21,6 +21,11 @@ class LessonStoreTests(unittest.TestCase):
             self.store.verify("task-1", "L1", reviewer_evidence="review", tester_evidence=" ")
         self.store.verify("task-1", "L1", reviewer_evidence="review-1", tester_evidence="ci-1")
         self.assertEqual(self.store.search("prettier", scope="ci")[0].lesson_id, "L1")
+    def test_same_evidence_cannot_satisfy_both_review_and_test(self):
+        self.store.propose("task-1", lesson("L1"))
+        with self.assertRaises(ValueError):
+            self.store.verify("task-1", "L1", reviewer_evidence="same", tester_evidence="same")
+
     def test_restart_restores_verified_lessons(self):
         self.store.propose("task-1", lesson("L1"))
         self.store.verify("task-1", "L1", reviewer_evidence="review", tester_evidence="ci")
