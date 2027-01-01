@@ -73,6 +73,9 @@ describe("migration 0008 — refund RPCs are server-only", () => {
     expect(FLAT).toContain(
       "FUNCTION public.reserve_card_generation(p_track_key text) RETURNS uuid",
     );
+    expect(FLAT).toContain(
+      "ADD COLUMN IF NOT EXISTS claim_id uuid NOT NULL DEFAULT gen_random_uuid();",
+    );
     expect(functionBody("reserve_card_generation")).toContain("RETURNING claim_id INTO v_claim_id");
     expect(FLAT).toContain(
       "FUNCTION public.reserve_llm_call(p_bucket text, p_request_key text) RETURNS bigint",
