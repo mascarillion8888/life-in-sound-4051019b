@@ -277,6 +277,9 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ledger.read_events()[-1]["event_type"], "tool_denied")
 
     async def test_resolver_exceptions_fail_closed_before_adapter(self) -> None:
+        self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
+        self.supervisor.transition("security-task", TaskState.PLANNING, reason="test")
+        self.supervisor.transition("security-task", TaskState.EXECUTING, reason="test")
         adapter = RecordingAdapter()
         cases = (
             ToolRegistry(
@@ -317,7 +320,11 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.supervisor.transition("security-task", TaskState.PLANNING, reason="test")
         self.supervisor.transition("security-task", TaskState.EXECUTING, reason="test")
         adapter = RecordingAdapter()
-        registry = self.registry()
+        registry = self.registry(PolicyEngine(PolicyConfig(
+            allowed_capabilities=frozenset({
+                ToolCapability.READ, ToolCapability.BRANCH_WRITE, ToolCapability.PREVIEW_WRITE,
+            }),
+        )))
         registry.register(ToolSpec("github", {"deploy": ToolCapability.PREVIEW_WRITE}), adapter)
         result = await registry.invoke(
             "security-task",
