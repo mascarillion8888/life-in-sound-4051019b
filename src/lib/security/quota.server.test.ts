@@ -58,7 +58,9 @@ describe("quota.server — reserve runs as the caller", () => {
 
   it("maps a rejected claim to `denied`", async () => {
     mocks.callerRpc.mockResolvedValue({ data: null, error: null });
-    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toEqual({ outcome: "denied" });
+    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toEqual({
+      outcome: "denied",
+    });
   });
 
   it("maps an unreachable RPC to `unavailable` — the caller must then deny", async () => {
