@@ -84,6 +84,16 @@ class AgentExecutor:
             reason = "role pipeline succeeded without usable evidence"
             self.supervisor.transition(task_id, TaskState.FAILED, reason=reason)
             return ExecutionResult(task_id, TaskState.FAILED, reason)
-        self.supervisor.transition(task_id, TaskState.CHECKPOINTED, reason="all four roles approved with evidence", evidence=evidence)
+        missing_acceptance_evidence = tuple(
+            required
+            for criterion in record.task.acceptance
+            for required in criterion.evidence_required
+            if not any(required.casefold() in item.casefold() for item in evidence)
+        )
+        if missing_acceptance_evidence:
+            reason = "required acceptance evidence is missing"
+            self.supervisor.transition(task_id, TaskState.FAILED, reason=reason, evidence=evidence)
+            return ExecutionResult(task_id, TaskState.FAILED, reason, evidence)
+        self.supervisor.transition(task_id, TaskState.CHECKPOINTED, reason="all acceptance criteria and four role gates have evidence", evidence=evidence)
         self.supervisor.transition(task_id, TaskState.DONE, reason="acceptance pipeline completed", evidence=evidence)
         return ExecutionResult(task_id, TaskState.DONE, "acceptance pipeline completed", evidence)
