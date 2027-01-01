@@ -10,10 +10,13 @@ from .queue import QueueEntry, TaskQueue
 from .lessons import Lesson, LessonStore
 from .supervisor import DuplicateTaskError, Supervisor, TaskRecord
 from .executor import AgentExecutor, ExecutionResult
+from .workspace import WorkspaceAdapter, WorkspaceSecurityError
 
 __all__ = [
     "AcceptanceCriterion",
     "AgentExecutor",
+    "WorkspaceAdapter",
+    "WorkspaceSecurityError",
     "ExecutionResult",
     "AgentTask",
     "CanonicalRole",
