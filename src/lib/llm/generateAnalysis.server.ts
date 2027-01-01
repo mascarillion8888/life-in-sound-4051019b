@@ -36,6 +36,7 @@ import { authorizeLlmCall, dedupeLlmCall, releaseLlmCall } from "@/lib/security/
 const MAX_SONGS = 12;
 const MAX_SONG_TITLE_CHARS = 200;
 const MAX_MEMORY_CHARS = 500;
+const MAX_PROMPT_CHARS = 12_000;
 const ANALYSIS_TIMEOUT_MS = 25_000;
 const INSIGHT_TIMEOUT_MS = 8_000;
 
@@ -156,6 +157,8 @@ export async function runPoeticAnalysis(
     memories,
     language: data.language,
   });
+  if (prompt.length > MAX_PROMPT_CHARS) return { analysis: null };
+
   const admission = await authorizeLlmCall(data.accessToken, "analysis", prompt);
   if (!admission) return { analysis: null };
 
