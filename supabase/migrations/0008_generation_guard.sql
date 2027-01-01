@@ -15,6 +15,9 @@ ALTER TABLE public.card_generation_reservations
   ADD COLUMN IF NOT EXISTS is_anonymous boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS claim_id uuid NOT NULL DEFAULT gen_random_uuid();
 
+CREATE UNIQUE INDEX IF NOT EXISTS card_generation_reservations_claim_uidx
+  ON public.card_generation_reservations (claim_id);
+
 DROP FUNCTION IF EXISTS public.reserve_card_generation(text);
 CREATE FUNCTION public.reserve_card_generation(p_track_key text)
 RETURNS uuid
