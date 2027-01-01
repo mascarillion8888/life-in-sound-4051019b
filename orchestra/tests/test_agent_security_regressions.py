@@ -323,6 +323,27 @@ class AgentSecurityRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status, "denied")
         self.assertEqual(adapter.calls, [])
 
+    async def test_repository_file_mutation_cannot_use_preview_write_capability(self) -> None:
+        policy = PolicyEngine(PolicyConfig(
+            allowed_capabilities=frozenset({
+                ToolCapability.READ, ToolCapability.BRANCH_WRITE, ToolCapability.PREVIEW_WRITE,
+            }),
+        ))
+        adapter = RecordingAdapter()
+        registry = self.registry(policy)
+        registry.register(ToolSpec("github", {"update_file": ToolCapability.PREVIEW_WRITE}), adapter)
+        result = await registry.invoke(
+            "security-task",
+            self.request(
+                operation="update_file",
+                target="preview:pr-42",
+                capability=ToolCapability.PREVIEW_WRITE,
+                arguments={"path": "orchestra/agent_runtime/policy.py"},
+            ),
+        )
+        self.assertEqual(result.status, "denied")
+        self.assertEqual(adapter.calls, [])
+
     async def test_workspace_factory_binds_supervisor_and_real_checkout(self) -> None:
         self.supervisor.transition("security-task", TaskState.PREFLIGHT, reason="test")
         self.supervisor.transition("security-task", TaskState.PLANNING, reason="test")
