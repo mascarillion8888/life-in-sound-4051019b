@@ -40,7 +40,7 @@ describe("quota.server — reserve runs as the caller", () => {
     mocks.createClient
       .mockReset()
       .mockImplementation((_url: string, key: string) =>
-        key === "service-key" ? { rpc: mocks.serviceRpc } : { rpc: mocks.callerRpc },
+        key === "service-key" || key === "secret-key"\n          ? { rpc: mocks.serviceRpc }\n          : { rpc: mocks.callerRpc },
       );
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -115,6 +115,16 @@ describe("quota.server — refund runs as service_role only", () => {
       );
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it("prefers the modern Supabase secret key and keeps the legacy fallback", async () => {
+    vi.stubEnv("SUPABASE_SECRET_KEY", "secret-key");
+    await releaseCardQuota("user-1", CARD_CLAIM_ID);
+    expect(mocks.createClient).toHaveBeenCalledWith(
+      "https://example.supabase.co",
+      "secret-key",
+      expect.anything(),
+    );
+  });
 
   it("builds the refund client with the service-role key", async () => {
     await releaseCardQuota("user-1", CARD_CLAIM_ID);
