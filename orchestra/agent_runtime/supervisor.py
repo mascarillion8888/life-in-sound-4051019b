@@ -43,7 +43,8 @@ class Supervisor:
     AUXILIARY_EVENT_TYPES = frozenset({
         "tool_denied", "tool_dry_run", "tool_started", "tool_failed", "tool_succeeded",
         "tool_budget_reserved", "role_started", "role_finished", "role_failed",
-        "repair_attempt", "repair_blocked", "repair_resolved",
+        "repair_attempt", "repair_blocked", "repair_resolved", "task_dependencies",
+        "lesson_proposed", "lesson_verified", "lesson_superseded",
     })
 
     def __init__(self, ledger: RunLedger) -> None:
