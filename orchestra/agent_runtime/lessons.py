@@ -60,8 +60,8 @@ class LessonStore:
     def verify(self, task_id: str, lesson_id: str, *, reviewer_evidence: str, tester_evidence: str) -> None:
         if lesson_id not in self._lessons:
             raise KeyError(lesson_id)
-        if not reviewer_evidence.strip() or not tester_evidence.strip():
-            raise ValueError("independent reviewer and tester evidence are required")
+        if not reviewer_evidence.strip() or not tester_evidence.strip() or reviewer_evidence.strip() == tester_evidence.strip():
+            raise ValueError("distinct reviewer and tester evidence are required")
         if lesson_id not in self._verified:
             self.ledger.append("lesson_verified", task_id, {
                 "lesson_id": lesson_id, "reviewer_evidence": reviewer_evidence, "tester_evidence": tester_evidence,
