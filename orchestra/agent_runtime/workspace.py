@@ -47,13 +47,19 @@ class WorkspaceAdapter:
         """
         if self._root_fd < 0:
             return None
+        fd_path = f"/proc/self/fd/{self._root_fd}"
+        if not os.path.exists(fd_path):
+            fd_path = f"/dev/fd/{self._root_fd}"
+        if not os.path.exists(fd_path):
+            return None
         try:
             result = subprocess.run(
-                ["git", "-C", str(self.root), "symbolic-ref", "--quiet", "--short", "HEAD"],
+                ["git", "-C", fd_path, "symbolic-ref", "--quiet", "--short", "HEAD"],
                 check=True,
                 capture_output=True,
                 text=True,
                 timeout=2,
+                pass_fds=(self._root_fd,),
             )
         except (OSError, subprocess.SubprocessError):
             return None
