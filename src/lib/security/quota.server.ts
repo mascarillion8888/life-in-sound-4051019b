@@ -21,9 +21,11 @@ import { supabaseServerEnv, type Caller } from "./caller.server";
 
 export type QuotaOutcome = "reserved" | "denied" | "unavailable";
 export type CardClaimId = string;
-export type CardReservation = { outcome: "reserved"; claim: CardClaimId } | {
-  outcome: "denied" | "unavailable";
-};
+export type CardReservation =
+  | { outcome: "reserved"; claim: CardClaimId }
+  | {
+      outcome: "denied" | "unavailable";
+    };
 
 export const LLM_BUCKETS = ["analysis", "story", "mood", "insight"] as const;
 export type LlmBucket = (typeof LLM_BUCKETS)[number];
