@@ -65,9 +65,13 @@ describe("quota.server — reserve runs as the caller", () => {
 
   it("maps an unreachable RPC to `unavailable` — the caller must then deny", async () => {
     mocks.callerRpc.mockResolvedValue({ data: null, error: { message: "missing" } });
-    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toBe("unavailable");
+    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toEqual({
+      outcome: "unavailable",
+    });
     mocks.callerRpc.mockRejectedValueOnce(new Error("network"));
-    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toBe("unavailable");
+    await expect(reserveCardQuota(caller(), "itunes:42:abc")).resolves.toEqual({
+      outcome: "unavailable",
+    });
   });
 
   it("returns the claim id for an LLM reservation", async () => {
