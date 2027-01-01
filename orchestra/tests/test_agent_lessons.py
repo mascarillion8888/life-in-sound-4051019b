@@ -5,7 +5,7 @@ from orchestra.agent_runtime import RunLedger
 from orchestra.agent_runtime.lessons import Lesson, LessonStore
 
 def lesson(lesson_id, correction="use exact format"):
-    return Lesson(lesson_id, "ci", "prettier failure", "formatter mismatch", correction, ("ci-run-1", "commit-2"), ("lint", "format"))
+    return Lesson(lesson_id, "ci", "prettier failure", "formatter mismatch", correction, ("review-1", "test-1", "ci-run-1", "commit-2"), ("lint", "format"))
 
 class LessonStoreTests(unittest.TestCase):
     def setUp(self):
