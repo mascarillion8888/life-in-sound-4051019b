@@ -127,18 +127,20 @@ class WorkspaceAdapter:
             encoded = content.encode("utf-8")
             if len(encoded) > self.MAX_FILE_BYTES:
                 raise WorkspaceSecurityError("content exceeds workspace size limit")
+
+            # Never truncate before inspecting the opened inode: O_TRUNC here
+            # would modify every external hard link before nlink is checked.
             flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             if request.operation == "create_file":
                 flags |= os.O_CREAT | os.O_EXCL
             elif request.operation == "write_file":
-                flags |= os.O_CREAT | os.O_TRUNC
-            else:
-                flags |= os.O_TRUNC
+                flags |= os.O_CREAT
             fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                    raise WorkspaceSecurityError("only regular files can be written")
+                    raise WorkspaceSecurityError("only unlinked regular files can be written")
+                os.ftruncate(fd, 0)
                 view = memoryview(encoded)
                 while view:
                     written = os.write(fd, view)
