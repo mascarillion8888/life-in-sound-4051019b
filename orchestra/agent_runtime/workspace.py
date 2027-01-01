@@ -102,16 +102,16 @@ class WorkspaceAdapter:
 
             if request.operation == "delete_file":
                 info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISREG(info.st_mode):
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise WorkspaceSecurityError("only regular files can be deleted")
                 os.unlink(name, dir_fd=parent_fd)
                 return {"deleted": True}
 
             if request.operation == "read_file":
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
                 try:
                     info = os.fstat(fd)
-                    if not stat.S_ISREG(info.st_mode) or info.st_size > self.MAX_FILE_BYTES:
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > self.MAX_FILE_BYTES:
                         raise WorkspaceSecurityError("file type or size is not permitted")
                     with os.fdopen(fd, "rb", closefd=False) as stream:
                         data = stream.read(self.MAX_FILE_BYTES + 1)
@@ -134,7 +134,7 @@ class WorkspaceAdapter:
                 flags |= os.O_TRUNC
             fd = os.open(name, flags, 0o600, dir_fd=parent_fd)
             try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                info = os.fstat(fd)\n                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise WorkspaceSecurityError("only regular files can be written")
                 view = memoryview(encoded)
                 while view:
