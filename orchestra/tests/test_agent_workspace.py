@@ -43,6 +43,30 @@ class WorkspaceAdapterTests(unittest.IsolatedAsyncioTestCase):
         with WorkspaceAdapter(checkout) as workspace:
             self.assertEqual(workspace.current_branch(), "feat/verified")
 
+    def test_git_identity_uses_pinned_root_after_path_replacement(self):
+        checkout = Path(self.temp.name) / "pinned-checkout"
+        checkout.mkdir()
+        subprocess.run(
+            ["git", "init", "--quiet", "--initial-branch=feat/pinned", str(checkout)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        workspace = WorkspaceAdapter(checkout)
+        try:
+            moved = Path(self.temp.name) / "moved-checkout"
+            checkout.rename(moved)
+            checkout.mkdir()
+            subprocess.run(
+                ["git", "init", "--quiet", "--initial-branch=feat/replacement", str(checkout)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(workspace.current_branch(), "feat/pinned")
+        finally:
+            workspace.close()
+
     def test_git_identity_fails_closed_for_non_git_workspace(self):
         self.assertIsNone(self.adapter.current_branch())
 
