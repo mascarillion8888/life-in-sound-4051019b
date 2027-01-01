@@ -70,8 +70,31 @@ describe("migration 0008 — refund RPCs are server-only", () => {
   });
 
   it("hands the caller the claim id so a refund can name it", () => {
-    expect(FLAT).toContain("FUNCTION public.reserve_llm_call(p_bucket text) RETURNS bigint");
+    expect(FLAT).toContain("FUNCTION public.reserve_llm_call(p_bucket text, p_request_key text) RETURNS bigint");
     expect(functionBody("reserve_llm_call")).toContain("RETURNING id INTO v_claim_id");
+  });
+
+  it("enforces a unique hashed request key across server isolates", () => {
+    expect(FLAT).toContain("request_key text NOT NULL");
+    expect(FLAT).toContain(
+      "CREATE UNIQUE INDEX IF NOT EXISTS llm_call_reservations_request_uidx ON public.llm_call_reservations (user_id, bucket, request_key);",
+    );
+    const reserve = functionBody("reserve_llm_call");
+    expect(reserve).toContain("p_request_key text");
+    expect(reserve).toContain("p_request_key !~ '^[a-f0-9]{64}
+    expect(FLAT).toContain("ALTER TABLE public.llm_call_reservations ENABLE ROW LEVEL SECURITY;");
+    expect(FLAT).toContain("REVOKE ALL ON public.llm_call_reservations FROM anon, authenticated;");
+    expect(FLAT).toContain(
+      "GRANT EXECUTE ON FUNCTION public.reserve_card_generation(text) TO authenticated;",
+    );
+    expect(FLAT).toContain(
+      "GRANT EXECUTE ON FUNCTION public.reserve_llm_call(text, text) TO authenticated;",
+    );
+  });
+});
+");
+    expect(reserve).toContain("ON CONFLICT (user_id, bucket, request_key) DO NOTHING");
+    expect(reserve).toContain("IF v_claim_id IS NULL THEN RETURN NULL");
   });
 
   it("keeps quota state unreadable and reserves self-service to the caller's own row", () => {
@@ -81,7 +104,7 @@ describe("migration 0008 — refund RPCs are server-only", () => {
       "GRANT EXECUTE ON FUNCTION public.reserve_card_generation(text) TO authenticated;",
     );
     expect(FLAT).toContain(
-      "GRANT EXECUTE ON FUNCTION public.reserve_llm_call(text) TO authenticated;",
+      "GRANT EXECUTE ON FUNCTION public.reserve_llm_call(text, text) TO authenticated;",
     );
   });
 });
